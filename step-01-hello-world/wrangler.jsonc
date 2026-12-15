@@ -1,0 +1,10 @@
+{
+  // The Worker's name. Each bootcamp step deploys as its own Worker,
+  // so step 01 stays live while later steps are built.
+  "name": "learn-mcp-step-01",
+  "main": "src/index.ts",
+  // Today's date in UTC. No nodejs_compat flag is needed: Node.js
+  // compatibility is on by default for dates from 2026-08-04.
+  "compatibility_date": "2026-12-10",
+  "observability": { "enabled": true }
+}

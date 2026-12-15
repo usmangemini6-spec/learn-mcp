@@ -1,0 +1,22 @@
+{
+	// The Worker's name. Each bootcamp step deploys as its own Worker,
+	// so step 02 stays live while later steps are built.
+	"name": "learn-mcp-step-02",
+	"main": "src/index.ts",
+	// Today's date in UTC. No nodejs_compat flag is needed: Node.js
+	// compatibility is on by default for dates from 2026-08-04.
+	"compatibility_date": "2026-12-11",
+	"observability": {
+		"enabled": true
+	},
+	// The notes live in Workers KV, which every copy of the Worker can read.
+	// Create the namespace with:
+	//   npx wrangler kv namespace create learn-mcp-step-02-notes
+	// and put the id it prints below.
+	"kv_namespaces": [
+		{
+			"binding": "NOTES",
+			"id": "1735b29e944740bc89cba2a17f63beda"
+		}
+	]
+}

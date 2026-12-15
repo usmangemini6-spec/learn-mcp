@@ -1,6 +1,6 @@
 # Step 01 notes
 
-**Live MCP URL:** `https://learn-mcp-step-01.salman-mcp.workers.dev/mcp` (replace after `npm run deploy`)
+**Live MCP URL:** `https://learn-mcp-step-01.salman-mcp.workers.dev/mcp`
 
 ## What this server is
 
@@ -49,20 +49,16 @@ Practice:
 1B
 2D
 3A
-4
-5
-6
-7
-8
-9
-10
-11
-12
-13
-14
+4C
+5A
+6C
+7B
+8D
+9B
+10A
 
 ## Reflection
 
-- What I learned:
-- What was hard and how I got past it:
-- What I will learn next on my own:
+- What I learned: I learned what MCP is and built a simple "hello world" MCP server.
+- What was hard and how I got past it: Working with Wrangler and the MCP Inspector was hard. I got past it by going through it step by step and asking Claude to explain each part.
+- What I will learn next on my own: Keep going step by step, asking questions and getting explanations from Claude. Explore more on MCP

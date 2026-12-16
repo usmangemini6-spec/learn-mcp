@@ -1,4 +1,5 @@
-// Step 03: tool design. A notes toolset stored in Workers KV.
+// Step 03: resources and prompts. The step 02 notes toolset, stored in
+// Workers KV, now also publishes each note as a resource (note://{id}).
 //
 // Two lifetimes matter here:
 // - The handler below is created ONCE, when the Worker's isolate starts.
@@ -13,7 +14,7 @@
 // store every copy can read, so the notes survive between calls.
 import { env } from "cloudflare:workers";
 import { createMcpHandler } from "agents/mcp/server";
-import { McpServer } from "@modelcontextprotocol/server";
+import { McpServer, ResourceNotFoundError, ResourceTemplate } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
 // ---------- Schemas: one per tool input and output ----------
@@ -94,6 +95,16 @@ const keyFor = (id: string) => `${KEY_PREFIX}${id}`;
 
 // KV lists keys in alphabetical order. Counting DOWN from a far-future time
 // makes newer notes sort first, so list_notes shows the newest notes first.
+// The address a note has as an MCP resource. The tools and the resources
+// share the same IDs, so a note found with list_notes can be attached as
+// note://<id>, and the other way round.
+const NOTE_URI_PREFIX = "note://";
+const noteUri = (id: string) => `${NOTE_URI_PREFIX}${id}`;
+
+// resources/list returns at most this many notes, newest first. The SDK's
+// list callback is not handed a cursor, so it can't page; list_notes can.
+const RESOURCE_LIST_LIMIT = 100;
+
 function newNoteId(now: number): string {
   const reverseTime = (8_640_000_000_000_000 - now).toString(36).padStart(11, "0");
   const random = crypto.getRandomValues(new Uint32Array(1))[0].toString(36).padStart(7, "0");
@@ -132,7 +143,64 @@ async function withStorage<T>(action: string, work: () => Promise<T>) {
 
 /** Builds a new MCP server for one request. Called by the handler every time. */
 function createServer(): McpServer {
-  const server = new McpServer({ name: "learn-mcp-step-03", version: "0.1.0" });
+  const server = new McpServer(
+    { name: "learn-mcp-step-03", version: "0.1.0" },
+    // listChanged tells clients this server announces when the list of
+    // resources changes (a note created or deleted). See notifyNotesChanged.
+    { capabilities: { resources: { listChanged: true } } },
+  );
+
+  // ---------- Resources: every note at note://{id} ----------
+  // A resource is read, not called: the app or the user decides to attach a
+  // note to the conversation, unlike a tool, which the model decides to call.
+  // One template covers every note, so nothing is registered per note.
+  server.registerResource(
+    "note",
+    new ResourceTemplate("note://{id}", {
+      // Answers resources/list. It reads only the KV metadata (titles,
+      // categories, dates), never the note bodies, like list_notes.
+      list: async () => {
+        const page = await env.NOTES.list<NoteMetadata>({ prefix: KEY_PREFIX, limit: RESOURCE_LIST_LIMIT });
+        return {
+          resources: page.keys
+            .filter((key) => key.metadata) // skip any key written without metadata
+            .map((key) => {
+              const id = key.name.slice(KEY_PREFIX.length);
+              const { title, category, createdAt } = key.metadata!;
+              return {
+                uri: noteUri(id),
+                name: title,
+                title,
+                description: `A ${category} note from ${createdAt.slice(0, 10)}.`,
+                mimeType: "text/plain",
+                annotations: { lastModified: createdAt },
+              };
+            }),
+        };
+      },
+    }),
+    {
+      title: "Note",
+      description: "One saved note, with its title, category, date and full text. Attach it to give the model that note as context.",
+      mimeType: "text/plain",
+    },
+    // Answers resources/read for one note://<id> address.
+    async (uri, { id }) => {
+      // The id comes from the client, so check it with the same pattern the
+      // tools use before it goes anywhere near KV.
+      const parsed = NoteId.safeParse(id);
+      if (!parsed.success) throw new ResourceNotFoundError(uri.href, `${uri.href} isn't a note address. Note addresses look like note://n_0abc123xyz9.`);
+      const note = await env.NOTES.get<StoredNote>(keyFor(parsed.data), "json");
+      // The spec says a missing resource is an error (-32602), never an empty
+      // contents list, which could be mistaken for an empty note.
+      if (!note) throw new ResourceNotFoundError(uri.href, `No note has the address ${uri.href}.`);
+      return {
+        contents: [
+          { uri: uri.href, mimeType: "text/plain", text: `${note.title} (${note.category}, ${note.createdAt})\n\n${note.body}` },
+        ],
+      };
+    },
+  );
 
   server.registerTool(
     "list_notes",
@@ -208,6 +276,7 @@ function createServer(): McpServer {
       const note: StoredNote = { id: newNoteId(now), title, body, category, createdAt: new Date(now).toISOString() };
       const metadata: NoteMetadata = { title, category, createdAt: note.createdAt };
       await env.NOTES.put(keyFor(note.id), JSON.stringify(note), { metadata });
+      notifyNotesChanged();
       return {
         content: [{ type: "text" as const, text: `Created note ${note.id}: "${title}".` }],
         structuredContent: { note },
@@ -231,6 +300,7 @@ function createServer(): McpServer {
       const key = keyFor(id);
       if ((await env.NOTES.get(key)) === null) return notFound(id);
       await env.NOTES.delete(key);
+      notifyNotesChanged();
       return { content: [{ type: "text" as const, text: `Deleted note ${id}.` }], structuredContent: { deletedId: id } };
     }),
   );
@@ -240,6 +310,19 @@ function createServer(): McpServer {
 
 // Created once at module level. It serves /mcp and calls createServer per request.
 const mcpHandler = createMcpHandler(createServer, { route: "/mcp" });
+
+// Tells listening clients that the list of note resources has changed, so
+// they can call resources/list again.
+//
+// handler.notify publishes on the handler's in-memory event bus. Only
+// subscriptions/listen streams held open on THIS handler, in this copy
+// (isolate) of the Worker, hear it. A client connected to another copy, or
+// with no stream open, gets nothing, and that's fine here: the notice is
+// only a hint to refresh, and resources/list always reads the real list
+// from KV. Step 15 (Events) delivers changes across every copy.
+function notifyNotesChanged() {
+  mcpHandler.notify.resourcesChanged();
+}
 
 export default {
   async fetch(request, env, ctx): Promise<Response> {

@@ -1,5 +1,6 @@
 // Step 03: resources and prompts. The step 02 notes toolset, stored in
-// Workers KV, now also publishes each note as a resource (note://{id}).
+// Workers KV, now also publishes each note as a resource (note://{id}) and
+// offers one prompt, summarize_notes.
 //
 // Two lifetimes matter here:
 // - The handler below is created ONCE, when the Worker's isolate starts.
@@ -81,6 +82,16 @@ const CreateNoteInput = z.object({
 const CreateNoteOutput = z.object({ note: Note });
 
 const DeleteNoteInput = z.object({ id: NoteId });
+
+// The prompt's one argument. The step calls it a "tag", but these notes are
+// grouped by category, so the argument filters by category. MCP sends prompt
+// arguments as strings, and an enum of strings fits that.
+const SummarizeNotesArgs = z.object({
+  category: z
+    .enum(CATEGORIES, { error: `category must be one of: ${CATEGORIES.join(", ")}. Leave it out to summarize every note.` })
+    .optional()
+    .describe(`Only summarize notes in this category: ${CATEGORIES.join(", ")}. Leave it out to summarize every note.`),
+});
 const DeleteNoteOutput = z.object({ deletedId: z.string() });
 
 // What is kept beside each KV key as metadata, so list_notes can show titles
@@ -148,6 +159,38 @@ function createServer(): McpServer {
     // listChanged tells clients this server announces when the list of
     // resources changes (a note created or deleted). See notifyNotesChanged.
     { capabilities: { resources: { listChanged: true } } },
+  );
+
+  // ---------- Prompt: summarize_notes ----------
+  // A prompt is picked by the user (often as a slash command), not by the
+  // model. It only builds a message: it reads and writes nothing itself. The
+  // message tells the model which tools and resources to use, so the model
+  // does the work with the same notes toolset.
+  server.registerPrompt(
+    "summarize_notes",
+    {
+      title: "Summarize my notes",
+      description: "Summarize the saved notes by theme, optionally only one category, quoting each note's ID.",
+      argsSchema: SummarizeNotesArgs,
+    },
+    ({ category }) => {
+      const scope = category ? `my notes in the "${category}" category` : "all my notes";
+      const text = [
+        `Summarize ${scope}.`,
+        "",
+        "How to do it:",
+        `1. Call list_notes with limit 50. If nextCursor is not null, call list_notes again with that cursor until it is null.${category ? ` Keep only the notes whose category is "${category}".` : ""}`,
+        "2. Read the full text of each note with get_note. If I have attached a note as a resource (note://<id>), use that text instead of fetching it again.",
+        "3. Group the notes by theme and write a short summary of each group. Quote each note's ID, like (n_0abc123xyz9), so I can open it.",
+        "4. End with any open actions the notes mention, such as calls to make or orders to chase.",
+        "",
+        `If there are no ${category ? `"${category}" ` : ""}notes, say so plainly. Don't invent a summary.`,
+      ].join("\n");
+      return {
+        description: category ? `Summary of the ${category} notes` : "Summary of all notes",
+        messages: [{ role: "user" as const, content: { type: "text" as const, text } }],
+      };
+    },
   );
 
   // ---------- Resources: every note at note://{id} ----------

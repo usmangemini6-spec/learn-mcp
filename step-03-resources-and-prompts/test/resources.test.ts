@@ -115,3 +115,36 @@ describe("list-changed notification", () => {
     await reader.cancel();
   });
 });
+
+describe("summarize_notes prompt", () => {
+  it("is listed with an optional category argument", async () => {
+    const reply = await rpc("prompts/list", {});
+    const prompt = (reply.result.prompts as Array<{ name: string; arguments?: Array<{ name: string; required?: boolean }> }>).find(
+      (p) => p.name === "summarize_notes",
+    );
+    expect(prompt).toBeDefined();
+    expect(prompt!.arguments).toEqual([expect.objectContaining({ name: "category" })]);
+    expect(prompt!.arguments![0].required).toBeFalsy();
+  });
+
+  it("builds a message that points the model at the notes tools and resources", async () => {
+    const reply = await rpc("prompts/get", { name: "summarize_notes", arguments: {} }, "summarize_notes");
+    const message = reply.result.messages[0];
+    expect(message.role).toBe("user");
+    expect(message.content.text).toContain("Summarize all my notes");
+    for (const word of ["list_notes", "nextCursor", "get_note", "note://", "Don't invent"]) {
+      expect(message.content.text).toContain(word);
+    }
+  });
+
+  it("narrows the message to one category", async () => {
+    const reply = await rpc("prompts/get", { name: "summarize_notes", arguments: { category: "customer" } }, "summarize_notes");
+    expect(reply.result.messages[0].content.text).toContain('"customer" category');
+  });
+
+  it("rejects a category the notes don't use", async () => {
+    const reply = await rpc("prompts/get", { name: "summarize_notes", arguments: { category: "urgent" } }, "summarize_notes");
+    expect(reply.result).toBeUndefined();
+    expect(reply.error.code).toBe(-32602);
+  });
+});

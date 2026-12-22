@@ -1,6 +1,6 @@
 # Step 03 notes: resources and prompts
 
-Live `/mcp` URL: _not deployed yet (add https://learn-mcp-step-03.<your-subdomain>.workers.dev/mcp after deploying)_
+Live `/mcp` URL: https://learn-mcp-step-03.salman-mcp.workers.dev/mcp
 
 ## The summarize_notes prompt
 

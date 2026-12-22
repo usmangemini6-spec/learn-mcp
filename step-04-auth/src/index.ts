@@ -18,6 +18,10 @@ import { env } from "cloudflare:workers";
 import { createMcpHandler } from "agents/mcp/server";
 import { McpServer, ResourceNotFoundError, ResourceTemplate } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { requireMcpAuth } from "@better-auth/mcp";
+import { auth } from "./auth";
+import { type Caller, callerOf, resolveCaller } from "./caller";
+import { consentPage, loginPage } from "./pages";
 
 // ---------- Schemas: one per tool input and output ----------
 
@@ -102,8 +106,12 @@ type StoredNote = z.infer<typeof Note>;
 
 // ---------- KV helpers ----------
 
-const KEY_PREFIX = "note:";
-const keyFor = (id: string) => `${KEY_PREFIX}${id}`;
+// Every key starts with the company and the user, both from the verified
+// caller (never from tool input): org:<orgId>:user:<userId>:note:<noteId>.
+// Listing only that prefix means a user can never see, read or delete
+// another user's note, even by guessing its ID.
+const prefixFor = (caller: Caller) => `org:${caller.orgId}:user:${caller.userId}:note:`;
+const keyFor = (caller: Caller, id: string) => `${prefixFor(caller)}${id}`;
 
 // KV lists keys in alphabetical order. Counting DOWN from a far-future time
 // makes newer notes sort first, so list_notes shows the newest notes first.
@@ -203,13 +211,14 @@ function createServer(): McpServer {
     new ResourceTemplate("note://{id}", {
       // Answers resources/list. It reads only the KV metadata (titles,
       // categories, dates), never the note bodies, like list_notes.
-      list: async () => {
-        const page = await env.NOTES.list<NoteMetadata>({ prefix: KEY_PREFIX, limit: RESOURCE_LIST_LIMIT });
+      list: async (ctx) => {
+        const prefix = prefixFor(callerOf(ctx));
+        const page = await env.NOTES.list<NoteMetadata>({ prefix, limit: RESOURCE_LIST_LIMIT });
         return {
           resources: page.keys
             .filter((key) => key.metadata) // skip any key written without metadata
             .map((key) => {
-              const id = key.name.slice(KEY_PREFIX.length);
+              const id = key.name.slice(prefix.length);
               const { title, category, createdAt } = key.metadata!;
               return {
                 uri: noteUri(id),
@@ -229,12 +238,12 @@ function createServer(): McpServer {
       mimeType: "text/plain",
     },
     // Answers resources/read for one note://<id> address.
-    async (uri, { id }) => {
+    async (uri, { id }, ctx) => {
       // The id comes from the client, so check it with the same pattern the
       // tools use before it goes anywhere near KV.
       const parsed = NoteId.safeParse(id);
       if (!parsed.success) throw new ResourceNotFoundError(uri.href, `${uri.href} isn't a note address. Note addresses look like note://n_0abc123xyz9.`);
-      const note = await env.NOTES.get<StoredNote>(keyFor(parsed.data), "json");
+      const note = await env.NOTES.get<StoredNote>(keyFor(callerOf(ctx), parsed.data), "json");
       // The spec says a missing resource is an error (-32602), never an empty
       // contents list, which could be mistaken for an empty note.
       if (!note) throw new ResourceNotFoundError(uri.href, `No note has the address ${uri.href}.`);
@@ -243,6 +252,63 @@ function createServer(): McpServer {
           { uri: uri.href, mimeType: "text/plain", text: `${note.title} (${note.category}, ${note.createdAt})\n\n${note.body}` },
         ],
       };
+    },
+  );
+
+  server.registerTool(
+    "who_am_i",
+    {
+      title: "Who am I",
+      description:
+        "Show which user is signed in to this connector, which company they connected with and their role there (admin or member). Use this when the user asks who they are signed in as, which company they are working in, or what they are allowed to do.",
+      inputSchema: z.object({}),
+      outputSchema: z.object({
+        userId: z.string(),
+        orgId: z.string(),
+        role: z.enum(["admin", "member"]),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    // The caller comes from the verified token and the member table, never from arguments.
+    async (_args, ctx) => {
+      const { userId, orgId, role } = callerOf(ctx);
+      return {
+        content: [{ type: "text" as const, text: `Signed in as user ${userId}, in company ${orgId}, with the role ${role}.` }],
+        structuredContent: { userId, orgId, role },
+      };
+    },
+  );
+
+  server.registerTool(
+    "list_company_members",
+    {
+      title: "List company members",
+      description:
+        "List the people in the signed-in user's company, with each person's name, email and role (admin or member). Admins only: for a member it returns an error saying so. Use this when an admin asks who is in their company or team.",
+      inputSchema: z.object({}),
+      outputSchema: z.object({
+        members: z.array(z.object({ name: z.string(), email: z.string(), role: z.string(), joinedAt: z.string() })),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async (_args, ctx) => {
+      const caller = callerOf(ctx);
+      // The role was read from the member table on this very request, so a
+      // demoted admin loses this tool on their next call.
+      if (caller.role !== "admin") {
+        return toolError("Forbidden (403): only a company admin can list the company's members. Ask an admin of your company if you need this list.");
+      }
+      const { results } = await env.AUTH_DB
+        .prepare(
+          `SELECT u.name AS name, u.email AS email, m.role AS role, m.createdAt AS joinedAt
+           FROM member m JOIN user u ON u.id = m.userId
+           WHERE m.organizationId = ? ORDER BY m.createdAt LIMIT 200`,
+        )
+        .bind(caller.orgId) // the company from the verified token, never from input
+        .all<{ name: string; email: string; role: string; joinedAt: string | number }>();
+      const members = results.map((m) => ({ ...m, joinedAt: new Date(m.joinedAt).toISOString() }));
+      const text = `${members.length} member(s):\n` + members.map((m) => `- ${m.name} <${m.email}> (${m.role})`).join("\n");
+      return { content: [{ type: "text" as const, text }], structuredContent: { members } };
     },
   );
 
@@ -257,10 +323,11 @@ function createServer(): McpServer {
       // Read-only: it changes nothing, so hosts may run it without asking.
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async ({ limit, cursor }) => withStorage("list the notes", async () => {
+    async ({ limit, cursor }, ctx) => withStorage("list the notes", async () => {
+      const prefix = prefixFor(callerOf(ctx));
       let page: KVNamespaceListResult<NoteMetadata, string>;
       try {
-        page = await env.NOTES.list<NoteMetadata>({ prefix: KEY_PREFIX, limit, cursor });
+        page = await env.NOTES.list<NoteMetadata>({ prefix, limit, cursor });
       } catch (error) {
         // KV rejects a cursor it didn't issue. Tell the model how to start over.
         if (cursor) return toolError("That cursor isn't valid. Call list_notes without a cursor to start from the newest notes.");
@@ -268,7 +335,7 @@ function createServer(): McpServer {
       }
       const notes = page.keys
         .filter((key) => key.metadata) // skip any key written without metadata
-        .map((key) => ({ id: key.name.slice(KEY_PREFIX.length), ...key.metadata! }));
+        .map((key) => ({ id: key.name.slice(prefix.length), ...key.metadata! }));
       const nextCursor = page.list_complete ? null : page.cursor;
       const text =
         notes.length === 0
@@ -293,8 +360,8 @@ function createServer(): McpServer {
       // Read-only: it changes nothing, so hosts may run it without asking.
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async ({ id }) => withStorage("read the note", async () => {
-      const note = await env.NOTES.get<StoredNote>(keyFor(id), "json");
+    async ({ id }, ctx) => withStorage("read the note", async () => {
+      const note = await env.NOTES.get<StoredNote>(keyFor(callerOf(ctx), id), "json");
       if (!note) return notFound(id);
       return {
         content: [{ type: "text" as const, text: `${note.title} (${note.category}, ${note.createdAt})\n\n${note.body}` }],
@@ -315,11 +382,11 @@ function createServer(): McpServer {
       // twice saves two notes.
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    async ({ title, body, category }) => withStorage("save the note", async () => {
+    async ({ title, body, category }, ctx) => withStorage("save the note", async () => {
       const now = Date.now();
       const note: StoredNote = { id: newNoteId(now), title, body, category, createdAt: new Date(now).toISOString() };
       const metadata: NoteMetadata = { title, category, createdAt: note.createdAt };
-      await env.NOTES.put(keyFor(note.id), JSON.stringify(note), { metadata });
+      await env.NOTES.put(keyFor(callerOf(ctx), note.id), JSON.stringify(note), { metadata });
       notifyNotesChanged();
       return {
         content: [{ type: "text" as const, text: `Created note ${note.id}: "${title}".` }],
@@ -340,8 +407,8 @@ function createServer(): McpServer {
       // the same note twice leaves the store in the same state.
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async ({ id }) => withStorage("delete the note", async () => {
-      const key = keyFor(id);
+    async ({ id }, ctx) => withStorage("delete the note", async () => {
+      const key = keyFor(callerOf(ctx), id);
       if ((await env.NOTES.get(key)) === null) return notFound(id);
       await env.NOTES.delete(key);
       notifyNotesChanged();
@@ -368,12 +435,58 @@ function notifyNotesChanged() {
   mcpHandler.notify.resourcesChanged();
 }
 
+// The address of this MCP server. Tokens must name it as their audience, so a
+// token minted for another server can't be replayed here.
+const resource = `${env.BETTER_AUTH_URL}/mcp`;
+
+// requireMcpAuth checks the Bearer token before anything else runs:
+// - no token or a bad one (wrong signature, issuer or audience, expired)
+//   -> 401 with a WWW-Authenticate header pointing at
+//      /.well-known/oauth-protected-resource/mcp, which is how Claude and
+//      ChatGPT discover where to sign the user in;
+// - a good token -> our function below, with the verified claims.
+const protectedMcp = requireMcpAuth(
+  auth,
+  async (request, claims) => {
+    // Re-check membership on every request: a removed user is refused at once.
+    const caller = await resolveCaller(claims);
+    if (!caller) {
+      return Response.json(
+        { jsonrpc: "2.0", id: null, error: { code: -32001, message: "You are no longer a member of the company you connected with. Reconnect to choose another." } },
+        { status: 403 },
+      );
+    }
+    const token = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
+    // authInfo travels to every handler as ctx.http.authInfo; callerOf() reads it.
+    return mcpHandler.fetch(request, {
+      authInfo: {
+        token,
+        clientId: caller.clientId,
+        scopes: typeof claims.scope === "string" ? claims.scope.split(" ") : [],
+        expiresAt: claims.exp,
+        resource: new URL(resource),
+        extra: { caller },
+      },
+    });
+  },
+  { resource },
+);
+
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === "/mcp") {
-      return mcpHandler(request, env, ctx);
+
+    // Better Auth: sign-in, the OAuth endpoints (/api/auth/oauth2/...), the
+    // signing keys (/api/auth/jwks) and the discovery files clients read
+    // first (/.well-known/oauth-protected-resource/mcp and
+    // /.well-known/oauth-authorization-server/api/auth).
+    if (url.pathname.startsWith("/api/auth/") || url.pathname.startsWith("/.well-known/")) {
+      return auth.handler(request);
     }
+    if (url.pathname === "/login" && request.method === "GET") return loginPage();
+    if (url.pathname === "/consent" && request.method === "GET") return consentPage();
+
+    if (url.pathname === "/mcp") return protectedMcp(request);
     return new Response("learn-mcp step 04. The MCP endpoint is /mcp.", {
       headers: { "content-type": "text/plain; charset=utf-8" },
     });

@@ -1,0 +1,10 @@
+# Copy this file to .dev.vars (never committed) for `npm run dev` and the tests.
+# Make a real value with: npx auth secret
+BETTER_AUTH_SECRET=replace-with-a-long-random-value
+
+# Optional: Google and GitHub sign-in. Leave out to keep them off.
+# Callbacks: http://localhost:5173/api/auth/callback/google and .../callback/github
+# GOOGLE_CLIENT_ID=
+# GOOGLE_CLIENT_SECRET=
+# GITHUB_CLIENT_ID=
+# GITHUB_CLIENT_SECRET=

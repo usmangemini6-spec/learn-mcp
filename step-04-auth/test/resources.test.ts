@@ -1,5 +1,9 @@
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { ORIGIN, signInForToken } from "./helpers";
+
+// Every /mcp call needs a token now, so sign one test user in for this file.
+const session = signInForToken("tester-resources@example.com", "Tester");
 
 // Step 03: notes as resources at note://{id}, and the list-changed notice.
 
@@ -14,11 +18,12 @@ let nextId = 1000;
 // Sends one MCP request the way a client would. `name` fills the Mcp-Name
 // header, which 2026-07-28 uses for tools/call (tool name) and
 // resources/read (the URI).
-function send(method: string, params: Record<string, unknown>, name?: string) {
-  return exports.default.fetch("http://localhost/mcp", {
+async function send(method: string, params: Record<string, unknown>, name?: string) {
+  return exports.default.fetch(`${ORIGIN}/mcp`, {
     method: "POST",
     headers: {
-      host: "localhost",
+      host: "localhost:5173",
+      authorization: `Bearer ${(await session).accessToken}`,
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
       "mcp-protocol-version": "2026-07-28",

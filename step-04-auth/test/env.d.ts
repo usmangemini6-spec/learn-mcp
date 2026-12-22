@@ -1,0 +1,6 @@
+// The extra binding vitest.config.ts gives the tests.
+declare namespace Cloudflare {
+  interface Env {
+    TEST_MIGRATIONS: import("cloudflare:test").D1Migration[];
+  }
+}

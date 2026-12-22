@@ -1,16 +1,21 @@
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { ORIGIN, signInForToken } from "./helpers";
+
+// Every /mcp call needs a token now, so sign one test user in for this file.
+const session = signInForToken("tester-notes@example.com", "Tester");
 
 // Sends one MCP tools/call request to the Worker's /mcp endpoint, the same
 // way Claude or ChatGPT would, and returns the parsed JSON-RPC reply.
 let nextId = 1;
 async function callTool(name: string, args: Record<string, unknown>) {
   const id = nextId++;
-  const response = await exports.default.fetch("http://localhost/mcp", {
+  const response = await exports.default.fetch(`${ORIGIN}/mcp`, {
     method: "POST",
     headers: {
       // A real client always sends Host; the handler checks it to block DNS rebinding.
-      host: "localhost",
+      host: "localhost:5173",
+      authorization: `Bearer ${(await session).accessToken}`,
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
       "mcp-protocol-version": "2026-07-28",
@@ -55,10 +60,11 @@ async function readJsonRpc(response: Response) {
 
 // Lists the server's tools, the way a host does when it connects.
 async function listTools() {
-  const response = await exports.default.fetch("http://localhost/mcp", {
+  const response = await exports.default.fetch(`${ORIGIN}/mcp`, {
     method: "POST",
     headers: {
-      host: "localhost",
+      host: "localhost:5173",
+      authorization: `Bearer ${(await session).accessToken}`,
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
       "mcp-protocol-version": "2026-07-28",
@@ -84,7 +90,7 @@ async function listTools() {
 describe("tool definitions", () => {
   it("marks read tools read-only and delete_note destructive", async () => {
     const tools = Object.fromEntries((await listTools()).map((t) => [t.name, t]));
-    expect(Object.keys(tools).sort()).toEqual(["create_note", "delete_note", "get_note", "list_notes"]);
+    expect(Object.keys(tools).sort()).toEqual(["create_note", "delete_note", "get_note", "list_company_members", "list_notes", "who_am_i"]);
     for (const name of ["list_notes", "get_note"]) {
       expect(tools[name].annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
     }
@@ -214,7 +220,8 @@ describe("error handling", () => {
 
   it("returns a safe, retryable error when storage fails", async () => {
     // A note that isn't valid JSON makes KV's json read throw, like a real storage failure.
-    await env.NOTES.put("note:n_brokennote0001", "this is not json");
+    const { orgId, userId } = await session; // keys now live under the caller's company and user
+    await env.NOTES.put(`org:${orgId}:user:${userId}:note:n_brokennote0001`, "this is not json");
     const text = errorText(await callTool("get_note", { id: "n_brokennote0001" }));
     expect(text).toContain("Try the same request again");
     expect(text).not.toMatch(/SyntaxError|JSON|stack/i); // no internal details leak to the model

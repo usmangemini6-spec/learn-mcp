@@ -1,0 +1,14 @@
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "method": "tools/call",
+  "params": {
+    "name": "create_note",
+    "arguments": { "title": "Watch the notice", "body": "Creating this note should notify the listen stream.", "category": "general" },
+    "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientCapabilities": {},
+      "io.modelcontextprotocol/clientInfo": { "name": "curl", "version": "1.0.0" }
+    }
+  }
+}

@@ -2,6 +2,11 @@
 # Make a real value with: npx auth secret
 BETTER_AUTH_SECRET=replace-with-a-long-random-value
 
+# Your Neon step-05 branch's connection string (from the Neon console,
+# "Connect" on that branch). Used locally and by `npm run db:migrate`.
+# Temporary: step 6 replaces this with Hyperdrive.
+DATABASE_URL=postgres://replace-with-your-step-05-branch-connection-string
+
 # Optional: Google and GitHub sign-in. Leave out to keep them off.
 # Callbacks: http://localhost:5173/api/auth/callback/google and .../callback/github
 # GOOGLE_CLIENT_ID=

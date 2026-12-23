@@ -9,7 +9,8 @@
     "deploy": "cf deploy",
     "test": "vitest run",
     "typecheck": "cf workers types && tsc",
-    "auth:generate": "auth generate --config scripts/auth-cli.ts --output migrations/0001_better_auth.sql"
+    "auth:generate": "auth generate --config scripts/auth-cli.ts --output migrations/0001_better_auth.sql",
+    "db:migrate": "node scripts/migrate.ts"
   },
   "dependencies": {
     "@better-auth/cimd": "1.7.30",
@@ -18,12 +19,14 @@
     "@modelcontextprotocol/server": "2.4.0",
     "agents": "0.35.1",
     "better-auth": "1.7.30",
+    "pg": "8.23.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.1.1",
     "@cloudflare/vitest-plugin": "1.12.1",
     "@types/node": "26.6.12",
+    "@types/pg": "8.23.1",
     "auth": "1.7.30",
     "cf": "1.1.0",
     "typescript": "7.0.2",

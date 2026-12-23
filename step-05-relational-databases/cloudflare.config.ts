@@ -34,6 +34,12 @@ export default defineConfig(({ mode }) => {
 				// Signs cookies and the OAuth state. Locally it comes from .dev.vars;
 				// deployed, from `cf workers secrets update BETTER_AUTH_SECRET`.
 				BETTER_AUTH_SECRET: bindings.secret(),
+				// The step-05 Neon branch's connection string. Locally it comes from
+				// .dev.vars; deployed, from `cf workers secrets update DATABASE_URL`.
+				// Temporary: step 6 replaces this with a Hyperdrive binding, which
+				// keeps real connections open instead of the server holding a raw
+				// connection string, and this secret is deleted then.
+				DATABASE_URL: bindings.secret(),
 			},
 		},
 	};

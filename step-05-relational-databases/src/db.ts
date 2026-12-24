@@ -15,13 +15,17 @@ export async function withDb<T>(
   // listener, Node treats that as an unhandled error and crashes the
   // whole Worker instance. Logging it here keeps one dropped connection
   // from taking down requests that have nothing to do with it.
+  // Once we are closing the connection ourselves, pg on Workers reports
+  // "socket has been closed". That is expected, so it isn't logged.
+  let closing = false;
   client.on("error", (err) => {
-    console.error("Postgres connection error:", err);
+    if (!closing) console.error("Postgres connection error:", err);
   });
   await client.connect();
   try {
     return await fn(client);
   } finally {
+    closing = true;
     await client.end();
   }
 }

@@ -10,7 +10,8 @@
     "test": "vitest run",
     "typecheck": "cf workers types && tsc",
     "auth:generate": "auth generate --config scripts/auth-cli.ts --output migrations/0001_better_auth.sql",
-    "db:migrate": "node scripts/migrate.ts"
+    "db:migrate": "node scripts/migrate.ts",
+    "seed:demo": "node scripts/seed-demo-data.ts"
   },
   "dependencies": {
     "@better-auth/cimd": "1.7.30",

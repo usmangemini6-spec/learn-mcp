@@ -69,9 +69,9 @@ function page(title: string, body: string, script: string): Response {
 
 export function loginPage(): Response {
   return page(
-    "Sign in to Stockroom notes",
+    "Sign in to Stockroom sales",
     `<h1 id="title">Sign in</h1>
-     <p>to connect Stockroom notes to your AI app.</p>
+     <p>to connect Stockroom sales to your AI app.</p>
      <form id="form">
        <div id="nameRow" hidden><label for="name">Your name</label><input id="name" autocomplete="name"></div>
        <label for="email">Email</label><input id="email" type="email" required autocomplete="email">
@@ -146,9 +146,9 @@ export function loginPage(): Response {
 
 export function consentPage(): Response {
   return page(
-    "Allow access to Stockroom notes",
+    "Allow access to Stockroom sales",
     `<h1>Allow <span id="client">this app</span>?</h1>
-     <p>It will be able to read and change <b>your</b> notes in your company, as you.</p>
+     <p>It will be able to read <b>your company's</b> sales data, as you.</p>
      <ul id="scopes"></ul>
      <p>After you allow, you'll be sent back to <b id="dest">the app</b>. Only allow it if that is the app you are connecting.</p>
      <div class="row">

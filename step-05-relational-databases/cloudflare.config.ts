@@ -14,13 +14,8 @@ export default defineConfig(({ mode }) => {
 				enabled: true,
 			},
 			env: {
-				// Step 05 has its own KV namespace (learn-mcp-step-05-notes), so it never
-				// reads or changes step 04's notes.
-				NOTES: bindings.kv({
-					id: "REPLACE_WITH_STEP_05_KV_ID",
-				}),
 				// Better Auth's database: users, sessions, companies, members, OAuth
-				// clients and signing keys. Auth data only; notes stay in KV.
+				// clients and signing keys. Auth data only; sales data is in Neon.
 				// Paste the id that `npx cf d1 create --name learn-mcp-step-05-auth` prints.
 				AUTH_DB: bindings.d1({
 					name: "learn-mcp-step-05-auth",

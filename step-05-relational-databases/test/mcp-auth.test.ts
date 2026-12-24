@@ -86,26 +86,6 @@ describe("/mcp with a valid token", () => {
   });
 });
 
-describe("private notes", () => {
-  it("one user can't list, read or delete another user's note", async () => {
-    const zara = await signInForToken("zara@example.com", "Zara");
-    const ali = await signInForToken("ali@example.com", "Ali");
-    const created = await reply(await callTool("create_note", { title: "Zara's secret", body: "Only for Zara." }, zara.accessToken));
-    const id = (created.structuredContent!.note as { id: string }).id;
-
-    expect((await reply(await callTool("list_notes", {}, ali.accessToken))).structuredContent!.notes).toEqual([]);
-    const read = await reply(await callTool("get_note", { id }, ali.accessToken));
-    expect(read.isError).toBe(true);
-    expect(read.content[0]!.text).toContain("No note has the ID");
-    expect((await reply(await callTool("delete_note", { id }, ali.accessToken))).isError).toBe(true);
-
-    // Zara still has it, under her company and user.
-    expect((await reply(await callTool("get_note", { id }, zara.accessToken))).structuredContent!.note.title).toBe("Zara's secret");
-    const keys = (await env.NOTES.list({ prefix: `org:${zara.orgId}:user:${zara.userId}:note:` })).keys;
-    expect(keys.map((k) => k.name)).toContain(`org:${zara.orgId}:user:${zara.userId}:note:${id}`);
-  });
-});
-
 describe("list_company_members (admins only)", () => {
   it("lists the company for an admin", async () => {
     const admin = await signInForToken("rashid@example.com", "Rashid");

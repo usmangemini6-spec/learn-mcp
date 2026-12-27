@@ -89,6 +89,54 @@ export const QUESTIONS = {
 export type Question = keyof typeof QUESTIONS;
 export const QUESTION_NAMES = Object.keys(QUESTIONS) as [Question, ...Question[]];
 
+// list_orders: newest first. $1 company, $2 from, $3 to, $4 customer name or
+// email, $5 product name, $6 and $7 the last order already seen, $8 limit.
+// A null filter matches everything. The cursor is the (order_date, order_id)
+// of the last row, so a page never repeats or skips orders the way OFFSET
+// does when new orders arrive.
+export const LIST_ORDERS_SQL = `
+  SELECT o.order_id, to_char(o.order_date, 'YYYY-MM-DD') AS order_date, c.name AS customer,
+         string_agg(oi.quantity || ' x ' || p.name, ', ' ORDER BY oi.order_item_id) AS items,
+         ${REVENUE} AS total
+  FROM ${LINES} ${PRODUCTS} ${CUSTOMERS}
+  WHERE o.org_id = $1
+    AND ($2::date IS NULL OR o.order_date >= $2::date)
+    AND ($3::date IS NULL OR o.order_date <= $3::date)
+    AND ($4::text IS NULL OR lower(c.name) = lower($4::text) OR lower(c.email) = lower($4::text))
+    AND ($5::text IS NULL OR EXISTS (
+      SELECT 1 FROM order_items x
+      JOIN products xp ON xp.org_id = x.org_id AND xp.product_id = x.product_id
+      WHERE x.org_id = o.org_id AND x.order_id = o.order_id AND lower(xp.name) = lower($5::text)))
+    AND ($6::date IS NULL OR (o.order_date, o.order_id) < ($6::date, $7::int))
+  GROUP BY o.order_id, o.order_date, c.name
+  ORDER BY o.order_date DESC, o.order_id DESC
+  LIMIT $8`;
+
+// get_sales_summary: the same joins and revenue as answer_business_question.
+// $1 company, $2 from, $3 to; the summaries also take $4, the row limit.
+const IN_PERIOD = `o.org_id = $1
+    AND ($2::date IS NULL OR o.order_date >= $2::date)
+    AND ($3::date IS NULL OR o.order_date <= $3::date)`;
+const FIGURES = `count(DISTINCT o.order_id)::int AS orders, coalesce(sum(oi.quantity), 0)::int AS units,
+         coalesce(${REVENUE}, 0) AS revenue`;
+
+export const TOTALS_SQL = `SELECT ${FIGURES} FROM ${LINES} WHERE ${IN_PERIOD}`;
+
+export const SUMMARIES = {
+  // Newest month first, so a cut-off list keeps the recent ones.
+  month: `SELECT to_char(o.order_date, 'YYYY-MM') AS month, ${FIGURES}
+    FROM ${LINES} WHERE ${IN_PERIOD}
+    GROUP BY 1 ORDER BY 1 DESC LIMIT $4`,
+  product: `SELECT p.name AS product, ${FIGURES}
+    FROM ${LINES} ${PRODUCTS} WHERE ${IN_PERIOD}
+    GROUP BY p.product_id, p.name ORDER BY revenue DESC, product LIMIT $4`,
+  customer: `SELECT c.name AS customer, c.email, ${FIGURES}
+    FROM ${LINES} ${CUSTOMERS} WHERE ${IN_PERIOD}
+    GROUP BY c.customer_id, c.name, c.email ORDER BY revenue DESC, customer LIMIT $4`,
+} as const;
+
+export type Grouping = keyof typeof SUMMARIES;
+
 // compare_designs: the same question asked of the old flat table and of the
 // normalized tables. $1 is the company.
 export const COMPARISONS = {

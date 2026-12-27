@@ -59,3 +59,32 @@ export async function signInForToken(email: string, name: string): Promise<Signe
   const claims = JSON.parse(atob(access_token.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/")));
   return { accessToken: access_token, userId: claims.sub, orgId: claims.org_id };
 }
+
+/** Sends one MCP request to /mcp as a signed-in user. */
+export async function rpc(who: SignedIn, method: string, params: Record<string, unknown> = {}) {
+  const response = await exports.default.fetch(`${ORIGIN}/mcp`, {
+    method: "POST",
+    headers: {
+      host: "localhost:5173",
+      authorization: `Bearer ${who.accessToken}`,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      "mcp-protocol-version": "2026-07-28",
+      "mcp-method": method,
+      ...(typeof params.name === "string" ? { "mcp-name": params.name } : {}),
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0", id: 1, method,
+      params: { ...params, _meta: {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": { name: "vitest", version: "1.0.0" },
+      } },
+    }),
+  });
+  const text = await response.text();
+  const json = text.trimStart().startsWith("{") ? JSON.parse(text) : JSON.parse(text.split("\n").find((l) => l.startsWith("data:"))!.slice(5));
+  return json.result as any;
+}
+export const callTool = (who: SignedIn, name: string, args: Record<string, unknown> = {}) =>
+  rpc(who, "tools/call", { name, arguments: args });

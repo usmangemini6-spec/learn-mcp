@@ -19,30 +19,34 @@ const TABLES = [
 ];
 
 export async function seedCompany(client: Client, orgId: string, log: (line: string) => void = console.log) {
+  // Row-level security shows one company at a time, so each table is read as
+  // the demo company into a temporary table, then written as the new company.
+  const actAs = (org: string) => client.query("SELECT set_config('app.tenant_id', $1, true)", [org]);
+  const copy = async (table: string, columns: string, sql: (from: string) => string) => {
+    const temp = `seed_${table.replace(".", "_")}`;
+    await actAs(DEMO_ORG_ID);
+    // CREATE TABLE AS takes no parameters; DEMO_ORG_ID is a constant above.
+    await client.query(
+      `CREATE TEMPORARY TABLE ${temp} ON COMMIT DROP AS SELECT ${columns} FROM ${table} WHERE org_id = '${DEMO_ORG_ID}'`,
+    );
+    await actAs(orgId);
+    const result = await client.query(sql(temp), [orgId]);
+    log(`${table}: copied ${result.rowCount} row(s)`);
+  };
+
   await client.query("BEGIN");
   try {
     for (const { table, columns } of TABLES) {
-      const result = await client.query(
-        `INSERT INTO ${table} (org_id, ${columns})
-         SELECT $1, ${columns} FROM ${table} WHERE org_id = $2
-         ON CONFLICT DO NOTHING`,
-        [orgId, DEMO_ORG_ID],
-      );
-      log(`${table}: copied ${result.rowCount} row(s)`);
+      await copy(table, columns, (from) =>
+        `INSERT INTO ${table} (org_id, ${columns}) SELECT $1, ${columns} FROM ${from} ON CONFLICT DO NOTHING`);
     }
     // The old flat table, so compare_designs has something to compare. Its
     // line_id is generated, so copy only if the company has no rows yet.
-    const flat = await client.query(
-      `INSERT INTO staging.flat_sales
-         (org_id, order_id, order_date, customer_name, customer_email, customer_city,
-          product_name, product_category, unit_price, quantity)
-       SELECT $1, order_id, order_date, customer_name, customer_email, customer_city,
-          product_name, product_category, unit_price, quantity
-       FROM staging.flat_sales
-       WHERE org_id = $2 AND NOT EXISTS (SELECT 1 FROM staging.flat_sales WHERE org_id = $1)`,
-      [orgId, DEMO_ORG_ID],
-    );
-    log(`staging.flat_sales: copied ${flat.rowCount} row(s)`);
+    const flat = "order_id, order_date, customer_name, customer_email, customer_city, product_name, product_category, unit_price, quantity";
+    await copy("staging.flat_sales", flat, (from) =>
+      `INSERT INTO staging.flat_sales (org_id, ${flat})
+       SELECT $1, ${flat} FROM ${from}
+       WHERE NOT EXISTS (SELECT 1 FROM staging.flat_sales WHERE org_id = $1)`);
     await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK");

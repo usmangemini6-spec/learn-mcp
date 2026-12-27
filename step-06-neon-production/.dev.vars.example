@@ -2,10 +2,12 @@
 # Make a real value with: npx auth secret
 BETTER_AUTH_SECRET=replace-with-a-long-random-value
 
-# Your Neon step-06 branch's connection string (from the Neon console,
-# "Connect" on that branch). Used locally and by `npm run db:migrate`.
-# Temporary: step 6 replaces this with Hyperdrive.
-DATABASE_URL=postgres://replace-with-your-step-06-branch-connection-string
+# The OWNER connection string (neondb_owner) of your Neon dev branch. Used by
+# `npm run db:migrate`, `npm run seed:demo` and the tests, never by the Worker.
+DATABASE_URL=postgres://replace-with-your-dev-branch-owner-connection-string
+
+# The Worker's connection goes in a separate file, .env (also never committed):
+# CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgres://stockroom_app:<password>@<dev-branch-host>/neondb?sslmode=require
 
 # Optional: Google and GitHub sign-in. Leave out to keep them off.
 # Callbacks: http://localhost:5173/api/auth/callback/google and .../callback/github

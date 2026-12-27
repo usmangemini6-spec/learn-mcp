@@ -25,7 +25,7 @@ function toolError(text: string) {
 // gets a short message with no connection details in it.
 async function withSales<T>(work: (db: Client) => Promise<T>) {
   try {
-    return await withDb(env.DATABASE_URL, work);
+    return await withDb(env.HYPERDRIVE.connectionString, work);
   } catch (error) {
     console.error("Sales database query failed:", error);
     return toolError("The sales database couldn't answer just now. Try the same request again in a moment.");

@@ -1,8 +1,7 @@
-// A fresh Postgres connection for each request. Cloudflare Workers don't
-// keep state between requests, so this step opens one pg Client per call
-// and closes it when the work is done. Step 6 replaces this with
-// Hyperdrive, which keeps real connections open so a Worker never has to
-// do this dance on every request.
+// A new pg Client for each request, pointed at Hyperdrive. Hyperdrive keeps
+// the real connections to Neon open and pools them, so this connect is cheap.
+// It lends a pooled connection for one transaction at a time, so never rely
+// on a setting made outside the transaction that uses it.
 import { Client } from "pg";
 
 export async function withDb<T>(

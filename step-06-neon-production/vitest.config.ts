@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
@@ -16,6 +17,16 @@ if (server && !server.includes("PASTE-YOUR")) {
   url.pathname = `/learn_mcp_test_${Date.now()}`;
   testDatabaseUrl = process.env.TEST_RUN_DATABASE_URL = url.toString();
 }
+// The Worker under test connects with the same rights as in production: a
+// throwaway login that is a member of stockroom_app. global-setup.ts creates
+// and drops it, so your real role's password is never needed or changed.
+let appDatabaseUrl = "postgres://none:none@no-test-database:5432/none";
+if (testDatabaseUrl) {
+  const url = new URL(testDatabaseUrl);
+  url.username = process.env.TEST_APP_USER = `test_app_${Date.now()}`;
+  url.password = process.env.TEST_APP_PASSWORD = randomBytes(24).toString("base64url");
+  appDatabaseUrl = url.toString();
+}
 
 // Runs the tests inside the Workers runtime (workerd), reading this step's
 // cloudflare.config.ts, so the test sees exactly what will be deployed.
@@ -24,6 +35,7 @@ export default defineConfig({
     cloudflareTest(async () => ({
       config: true,
       miniflare: {
+        hyperdrives: { HYPERDRIVE: appDatabaseUrl },
         bindings: {
           // Read the D1 migration files here, in Node.js, and hand them to the
           // tests, which apply them to a fresh local D1 before each file runs.

@@ -29,12 +29,14 @@ export default defineConfig(({ mode }) => {
 				// Signs cookies and the OAuth state. Locally it comes from .dev.vars;
 				// deployed, from `cf workers secrets update BETTER_AUTH_SECRET`.
 				BETTER_AUTH_SECRET: bindings.secret(),
-				// The step-06 Neon branch's connection string. Locally it comes from
-				// .dev.vars; deployed, from `cf workers secrets update DATABASE_URL`.
-				// Temporary: step 6 replaces this with a Hyperdrive binding, which
-				// keeps real connections open instead of the server holding a raw
-				// connection string, and this secret is deleted then.
-				DATABASE_URL: bindings.secret(),
+				// Hyperdrive in front of the step-06 (production) Neon branch, as
+				// the stockroom_app role, with query caching off. The id is not a
+				// secret; the password lives in Hyperdrive, not here. Locally,
+				// `npm run dev` connects straight to the dev branch using
+				// CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE in .env.
+				HYPERDRIVE: bindings.hyperdrive({
+					id: "f85fddae781d4f2ab1bdf0fe43ca43cc",
+				}),
 			},
 		},
 	};

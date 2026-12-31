@@ -2,9 +2,9 @@
 // the real connections to Neon open and pools them, so this connect is cheap.
 // It lends a pooled connection for one transaction at a time, so never rely
 // on a setting made outside the transaction that uses it.
-import { env } from "cloudflare:workers";
+//
+// Tools don't use this file. They call forTenant (src/tenant-router.ts).
 import { Client } from "pg";
-import { tenantOf, type TenantContext } from "./tenant";
 
 async function withDb<T>(
   databaseUrl: string,
@@ -32,20 +32,24 @@ async function withDb<T>(
 }
 
 /**
- * The only way to reach the sales database. Opens a transaction, sets the
- * company from the verified token (never from a tool's arguments) and runs
- * the work inside it. The "true" makes the setting end with the transaction,
- * so a pooled connection never carries one company into the next call.
+ * Runs `fn` in one transaction with the company set for row-level security.
+ * The "true" in set_config makes each setting end with the transaction, so a
+ * pooled connection never carries one company into the next call.
  */
-export async function forTenant<T>(
-  ctx: TenantContext,
+export async function inTransaction<T>(
+  databaseUrl: string,
+  orgId: string,
   fn: (db: Client, orgId: string) => Promise<T>,
 ): Promise<T> {
-  const { orgId } = tenantOf(ctx);
-  return withDb(env.HYPERDRIVE.connectionString, async (db) => {
+  return withDb(databaseUrl, async (db) => {
     await db.query("BEGIN");
     try {
-      await db.query("SELECT set_config('app.tenant_id', $1, true)", [orgId]);
+      // The timeout stops one company's slow query from holding the shared
+      // database's compute for long.
+      await db.query(
+        "SELECT set_config('app.tenant_id', $1, true), set_config('statement_timeout', '10s', true)",
+        [orgId],
+      );
       const result = await fn(db, orgId);
       await db.query("COMMIT");
       return result;

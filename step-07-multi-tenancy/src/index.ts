@@ -13,7 +13,7 @@ import { z } from "zod";
 import { requireMcpAuth } from "@better-auth/mcp";
 import { auth } from "./auth";
 import { listMembers } from "./members";
-import { resolveTenant, tenantOf } from "./tenant";
+import { resolveTenant, tenantOf, TenantRoutingError, type Tenant } from "./tenant";
 import { logToolCalls } from "./tool-log";
 import { chooseCompanyPage, consentPage, loginPage } from "./pages";
 import { registerSalesTools } from "./sales-tools";
@@ -102,7 +102,18 @@ const protectedMcp = requireMcpAuth(
   auth,
   async (request, claims) => {
     // Re-check membership on every request: a removed user is refused at once.
-    const tenant = await resolveTenant(claims);
+    let tenant: Tenant | null;
+    try {
+      tenant = await resolveTenant(claims);
+    } catch (error) {
+      // Fail closed: without knowing the company's database, nothing runs.
+      const what = error instanceof TenantRoutingError ? error.message : ((error as { code?: string }).code ?? (error as Error).name);
+      console.error("Couldn't route the request:", what);
+      return Response.json(
+        { jsonrpc: "2.0", id: null, error: { code: -32002, message: "Your company's data can't be reached just now. Try again in a moment, and tell your admin if it keeps happening." } },
+        { status: 503 },
+      );
+    }
     const clientId = typeof claims.azp === "string" ? claims.azp : "";
     if (!tenant || !clientId) {
       return Response.json(

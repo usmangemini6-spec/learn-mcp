@@ -12,6 +12,8 @@
 // Membership decides WHICH company's data a call may touch.
 // The role decides WHAT the call may do there.
 import { env } from "cloudflare:workers";
+import { DEDICATED_DATABASES, type DatabaseBinding } from "./databases";
+import { inTransaction } from "./db";
 
 export type Role = "admin" | "member";
 export type Tier = "shared" | "enterprise";
@@ -21,6 +23,8 @@ export interface Tenant {
   readonly userId: string;
   readonly role: Role;
   readonly tier: Tier;
+  /** Which database holds this company's sales data. Only the tenant router reads it. */
+  readonly database: DatabaseBinding;
   /** New for every request, so log lines and later background work can be matched to it. */
   readonly requestId: string;
 }
@@ -56,14 +60,34 @@ export async function companiesOf(userId: string): Promise<string[]> {
   return results.map((r) => r.organizationId);
 }
 
-// Every company is in the shared tier until prompt 4 adds the tenants table.
-async function tierOf(_orgId: string): Promise<Tier> {
-  return "shared";
+/** A company that is marked enterprise but has no usable database. */
+export class TenantRoutingError extends Error {}
+
+/**
+ * Reads the company's row in the shared database's tenants table. No row
+ * means shared. An enterprise row must name a database from the fixed list:
+ * anything else is an error, never a quiet fall back to the shared database,
+ * where that company's data would be mixed in with everyone's.
+ */
+async function placementOf(orgId: string): Promise<Pick<Tenant, "tier" | "database">> {
+  const row = await inTransaction(env.HYPERDRIVE.connectionString, orgId, async (db) =>
+    (await db.query<{ tier: string; database_binding: string | null }>(
+      "SELECT tier, database_binding FROM tenants WHERE org_id = $1",
+      [orgId],
+    )).rows[0],
+  );
+  if (!row || row.tier === "shared") return { tier: "shared", database: "HYPERDRIVE" };
+  const binding = row.database_binding ?? "";
+  if (!Object.hasOwn(DEDICATED_DATABASES, binding)) {
+    throw new TenantRoutingError(`Company ${orgId} is ${row.tier} with an unknown database binding "${binding}".`);
+  }
+  return { tier: "enterprise", database: binding as DatabaseBinding };
 }
 
 /**
  * Turns verified token claims into a Tenant, or null if the token lacks a
  * user or company, or the user is no longer a member of that company.
+ * Throws if the company's database can't be worked out.
  */
 export async function resolveTenant(claims: Record<string, unknown>): Promise<Tenant | null> {
   const userId = typeof claims.sub === "string" ? claims.sub : "";
@@ -72,7 +96,7 @@ export async function resolveTenant(claims: Record<string, unknown>): Promise<Te
   const role = await roleIn(userId, orgId);
   if (!role) return null;
   // Frozen, so no handler can change the company or role for the code after it.
-  return Object.freeze({ orgId, userId, role, tier: await tierOf(orgId), requestId: crypto.randomUUID() });
+  return Object.freeze({ orgId, userId, role, ...(await placementOf(orgId)), requestId: crypto.randomUUID() });
 }
 
 /** The shape the MCP SDK gives a handler as `ctx.http.authInfo`. */

@@ -14,6 +14,12 @@ if (!databaseUrl) {
   process.exit(1);
 }
 
+// Say where this is going before anything changes: user and host only, never
+// the password.
+const target = new URL(databaseUrl);
+const from = process.env.DATABASE_URL ? "this window" : ".dev.vars";
+console.log(`Target (from ${from}): ${target.username} @ ${target.hostname}${target.pathname}`);
+
 try {
   await migrate(databaseUrl);
   console.log("Neon migrations up to date.");

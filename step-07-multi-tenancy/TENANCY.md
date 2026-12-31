@@ -1,6 +1,6 @@
 # Tenancy decision record: Stockroom sales server (step 07)
 
-- **Status:** decided 2026-12-30. Design only: the code described under "Plan" is not built yet.
+- **Status:** decided 2026-12-30. The tenant context (prompt 3) and the router (prompt 4) are built.
 - **Context:** one deployment serves many small distributors on a shared plan, plus one large retailer that requires its own database and its own sign-in. A single leak between them would end the business.
 
 ## The three isolation models
@@ -59,6 +59,14 @@ Say this to the client before selling it:
 - `enterprise` with a missing or unknown binding is an **error**. It never falls back to the shared database.
 - Binding names come from a fixed list in code, not freely from the table.
 - **Accepted risk:** if an enterprise company's row were deleted, it would be treated as shared and see an empty company there. The owner-only write rule limits this, and a test covers it.
+
+## Making a company enterprise
+
+1. Add its binding to `src/databases.ts` and `cloudflare.config.ts`, and run `npm run db:migrate:all`.
+2. Copy its rows into the new database. **Nothing moves them for you**, and until you do, the company sees an empty database.
+3. In the **shared** database, as the owner: `INSERT INTO tenants VALUES ('<org id>', 'enterprise', 'HYPERDRIVE_MEGAMART');`
+
+The row is read on every request, so it applies to the company's next call.
 
 ## Every place the server touches company data
 

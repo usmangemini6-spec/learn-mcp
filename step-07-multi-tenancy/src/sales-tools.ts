@@ -3,7 +3,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { Client } from "pg";
 import { z } from "zod";
-import { forTenant } from "./db";
+import { forTenant } from "./tenant-router";
 import { createOrder, OrderError } from "./sales-orders";
 import {
   ANOMALIES, BUSINESS_TABLES, COLUMNS_SQL, COMPARISONS, COMPARISON_NAMES, KEYS_SQL,

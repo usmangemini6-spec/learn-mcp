@@ -1,5 +1,5 @@
-// One log line for every tool call: which company, who, which tool, how it
-// ended and how long it took. Never the arguments or the result, because
+// One log line for every tool call: which company and database, who, which
+// tool, how it ended and how long it took. Never the arguments or the result, because
 // they hold the company's data.
 import type { McpServer } from "@modelcontextprotocol/server";
 import { tenantOf, type TenantContext } from "./tenant";
@@ -14,7 +14,7 @@ export function logToolCalls(server: McpServer): void {
   // passes the arguments through, and reads ctx, which always comes last.
   server.registerTool = ((name: string, config: any, handler: any) =>
     register(name, config, (async (...args: any[]) => {
-      const { requestId, orgId, userId, role } = tenantOf(args.at(-1) as TenantContext);
+      const { requestId, orgId, userId, role, database } = tenantOf(args.at(-1) as TenantContext);
       const started = Date.now();
       let outcome = "threw";
       try {
@@ -22,7 +22,7 @@ export function logToolCalls(server: McpServer): void {
         outcome = result?.isError ? "error" : "ok";
         return result;
       } finally {
-        console.log(JSON.stringify({ event: "tool_call", requestId, orgId, userId, role, tool: name, outcome, ms: Date.now() - started }));
+        console.log(JSON.stringify({ event: "tool_call", requestId, orgId, userId, role, database, tool: name, outcome, ms: Date.now() - started }));
       }
     }) as any)) as McpServer["registerTool"];
 }

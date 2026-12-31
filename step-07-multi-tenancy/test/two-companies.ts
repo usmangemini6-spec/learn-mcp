@@ -28,6 +28,8 @@ async function company(prefix: string): Promise<SignedIn> {
     await rename(`UPDATE staging.flat_sales SET customer_name = $1 || customer_name, customer_email = $1 || customer_email,
       customer_city = $1 || customer_city, product_name = $1 || product_name, product_category = $1 || product_category
       WHERE org_id = $2`);
+    // So the data matrix has a row of each company in every table.
+    await db.query("INSERT INTO tenants (org_id, tier) VALUES ($1, 'shared')", [who.orgId]);
     // Emails can't hold a space.
     await db.query("UPDATE customers SET email = replace(email, ' ', '.') WHERE org_id = $1", [who.orgId]);
   });

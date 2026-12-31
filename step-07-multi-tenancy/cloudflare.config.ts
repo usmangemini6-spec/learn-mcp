@@ -39,6 +39,13 @@ export default defineConfig(({ mode }) => {
 				HYPERDRIVE: bindings.hyperdrive({
 					id: "e5fb8bf5c53948209dce8f1735c0572a",
 				}),
+				// MegaMart, the enterprise company: its own Neon project, so its
+				// own Hyperdrive config (caching off, stockroom_app). Listed in
+				// src/databases.ts. Locally: .env needs
+				// CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_MEGAMART.
+				HYPERDRIVE_MEGAMART: bindings.hyperdrive({
+					id: "f0739ac4eeb24bfdba1c06e27a4432d7",
+				}),
 			},
 		},
 	};

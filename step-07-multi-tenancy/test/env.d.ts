@@ -5,5 +5,7 @@ declare namespace Cloudflare {
     HAS_TEST_DB: string;
     /** The owner connection, for seeding and checks. Tests only. */
     DATABASE_URL: string;
+    /** The same for the dedicated (enterprise) database. */
+    DATABASE_URL_MEGAMART: string;
   }
 }

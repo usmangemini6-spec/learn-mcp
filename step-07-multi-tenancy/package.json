@@ -11,6 +11,7 @@
     "typecheck": "cf workers types && tsc",
     "auth:generate": "auth generate --config scripts/auth-cli.ts --output migrations/0001_better_auth.sql",
     "db:migrate": "node scripts/migrate.ts",
+    "db:migrate:all": "node scripts/migrate-all.ts",
     "seed:demo": "node scripts/seed-demo-data.ts",
     "hyperdrive:create": "node scripts/create-hyperdrive.ts"
   },

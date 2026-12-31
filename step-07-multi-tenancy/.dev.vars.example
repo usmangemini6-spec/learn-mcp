@@ -6,8 +6,13 @@ BETTER_AUTH_SECRET=replace-with-a-long-random-value
 # `npm run db:migrate`, `npm run seed:demo` and the tests, never by the Worker.
 DATABASE_URL=postgres://PASTE-YOUR-step-07-dev-OWNER-connection-string
 
+# The same for the dev branch of the dedicated (enterprise) Neon project.
+# Used by `npm run db:migrate:all` together with DATABASE_URL.
+DATABASE_URL_MEGAMART=postgres://PASTE-YOUR-megamart-dev-OWNER-connection-string
+
 # The Worker's connection goes in a separate file, .env (also never committed):
 # CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgres://stockroom_app:<password>@<step-07-dev-branch-host>/neondb?sslmode=require
+# CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_MEGAMART=postgres://stockroom_app:<password>@<megamart-dev-branch-host>/neondb?sslmode=require
 
 # Optional: Google and GitHub sign-in. Leave out to keep them off.
 # Callbacks: http://localhost:5173/api/auth/callback/google and .../callback/github

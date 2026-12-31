@@ -10,22 +10,34 @@ import { loadDevVars } from "./scripts/lib.ts";
 // DATABASE_URL in .dev.vars.
 const server = process.env.TEST_DATABASE_URL ?? loadDevVars().TEST_DATABASE_URL ?? loadDevVars().DATABASE_URL;
 let testDatabaseUrl = "";
+// A second throwaway database stands in for an enterprise company's own one.
+let dedicatedDatabaseUrl = "";
 if (server && !server.includes("PASTE-YOUR")) {
   const url = new URL(server);
   url.hostname = url.hostname.replace("-pooler", ""); // Neon: connect directly to create a database
   process.env.TEST_ADMIN_URL = url.toString();
   url.pathname = `/learn_mcp_test_${Date.now()}`;
   testDatabaseUrl = process.env.TEST_RUN_DATABASE_URL = url.toString();
+  url.pathname += "_dedicated";
+  dedicatedDatabaseUrl = process.env.TEST_RUN_DEDICATED_URL = url.toString();
 }
 // The Worker under test connects with the same rights as in production: a
 // throwaway login that is a member of stockroom_app. global-setup.ts creates
 // and drops it, so your real role's password is never needed or changed.
-let appDatabaseUrl = "postgres://none:none@no-test-database:5432/none";
+const noDatabase = "postgres://none:none@no-test-database:5432/none";
+let appDatabaseUrl = noDatabase;
+let appDedicatedUrl = noDatabase;
 if (testDatabaseUrl) {
-  const url = new URL(testDatabaseUrl);
-  url.username = process.env.TEST_APP_USER = `test_app_${Date.now()}`;
-  url.password = process.env.TEST_APP_PASSWORD = randomBytes(24).toString("base64url");
-  appDatabaseUrl = url.toString();
+  process.env.TEST_APP_USER = `test_app_${Date.now()}`;
+  process.env.TEST_APP_PASSWORD = randomBytes(24).toString("base64url");
+  const asApp = (database: string) => {
+    const url = new URL(database);
+    url.username = process.env.TEST_APP_USER!;
+    url.password = process.env.TEST_APP_PASSWORD!;
+    return url.toString();
+  };
+  appDatabaseUrl = asApp(testDatabaseUrl);
+  appDedicatedUrl = asApp(dedicatedDatabaseUrl);
 }
 
 // Runs the tests inside the Workers runtime (workerd), reading this step's
@@ -35,7 +47,7 @@ export default defineConfig({
     cloudflareTest(async () => ({
       config: true,
       miniflare: {
-        hyperdrives: { HYPERDRIVE: appDatabaseUrl },
+        hyperdrives: { HYPERDRIVE: appDatabaseUrl, HYPERDRIVE_MEGAMART: appDedicatedUrl },
         bindings: {
           // Read the D1 migration files here, in Node.js, and hand them to the
           // tests, which apply them to a fresh local D1 before each file runs.
@@ -43,6 +55,7 @@ export default defineConfig({
           // A fixed test-only value, so the tests don't need your .dev.vars.
           BETTER_AUTH_SECRET: "test-only-secret-not-used-anywhere-else-0123456789",
           DATABASE_URL: testDatabaseUrl || "postgres://no-test-database/none",
+          DATABASE_URL_MEGAMART: dedicatedDatabaseUrl || "postgres://no-test-database/none",
           HAS_TEST_DB: testDatabaseUrl ? "yes" : "",
           // Fake GitHub app values, so test/social.test.ts can run the GitHub
           // sign-in against a fake GitHub. Google is left off on purpose.
@@ -53,6 +66,11 @@ export default defineConfig({
     })),
   ],
   test: {
+    // A test database far from this machine costs hundreds of milliseconds per
+    // round trip, and every /mcp request looks up the company's database first.
+    // Vitest's 5 seconds is too short for a test that makes a few such calls.
+    testTimeout: 60_000,
+    hookTimeout: 120_000,
     setupFiles: ["./test/apply-migrations.ts"],
     globalSetup: ["./test/global-setup.ts"],
   },

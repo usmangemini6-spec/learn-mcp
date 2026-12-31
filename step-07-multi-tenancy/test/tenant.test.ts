@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { envelopeOf, tenantKey, tenantObjectName, tenantOf, type Tenant } from "../src/tenant";
 
 const ctxFor = (over: Partial<Tenant> = {}) => ({
-  http: { authInfo: { extra: { tenant: { orgId: "orgA", userId: "u1", role: "member", tier: "shared", requestId: "r1", ...over } } } },
+  http: { authInfo: { extra: { tenant: { orgId: "orgA", userId: "u1", role: "member", tier: "shared", database: "HYPERDRIVE", requestId: "r1", ...over } } } },
 });
 
 describe("tenant helpers", () => {

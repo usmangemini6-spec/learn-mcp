@@ -112,7 +112,7 @@ const toolCalls = (): Record<string, Record<string, unknown>[]> => ({
 // These read only the sign-in database (D1), not the sales data.
 const NOT_SALES = ["list_company_members", "who_am_i"];
 
-describe.skipIf(!env.HAS_TEST_DB)("data matrix: tools", { timeout: 120_000 }, () => {
+describe.skipIf(!env.HAS_TEST_DB)("data matrix: tools", { timeout: 300_000 }, () => {
   it("covers every tool the server offers", async () => {
     const offered = (await rpc(b, "tools/list")).tools.map((t: any) => t.name).sort();
     expect([...Object.keys(toolCalls()), ...NOT_SALES].sort()).toEqual(offered);

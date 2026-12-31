@@ -124,4 +124,19 @@ An admin links the company's OIDC provider to the company (`POST /api/auth/sso/r
 
 ## Test results
 
-To be filled in by prompt 7.
+`test/tenancy/` sets up one shared company and one with its own database, leaves an old copy of each in the other's database, and attacks in **both directions**. It runs with `npm test`.
+
+| Attempt | Expected | Result |
+|---|---|---|
+| Every tool, with arguments that reach for B | Nothing of B's returned or changed | Refused |
+| `org_id` or `user_id` added to a tool's arguments | Ignored or refused | Refused |
+| Guessed order numbers, B's page cursor | Only A's orders | Refused |
+| Resources, prompts, note URIs | The server offers none; the test fails if one appears | Nothing to reach |
+| Forged KV key parts; B's settings already cached | A's keys only | Refused |
+| Every table with no `WHERE`, in both databases | Only the set company's rows; none with no company | Refused (row-level security) |
+| Select B's company while connecting; edit the token's company | 403; 401 | Refused |
+| A removed person's token, for each company | 403 on the next call | Refused |
+
+**Checking that the tests can fail** (changes made for one run, then undone): with row-level security off on `orders`, 2 tests failed; with the enterprise company sent to the shared database, 4 failed.
+
+**Last run:** 2026-12-31, all 18 passed on local Postgres 16. Against Neon: all 18 passed on 2026-12-31 (about 8 minutes).

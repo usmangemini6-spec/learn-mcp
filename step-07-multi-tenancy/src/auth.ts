@@ -4,12 +4,14 @@
 import { env } from "cloudflare:workers";
 import { betterAuth } from "better-auth";
 import { authOptions } from "./auth-config";
+import { companiesOf } from "./tenant";
 
 export const auth = betterAuth(
   authOptions({
     database: env.AUTH_DB,
     baseURL: env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET,
+    companiesOf,
     social: socialFromEnv(env as unknown as Record<string, unknown>),
   }),
 );

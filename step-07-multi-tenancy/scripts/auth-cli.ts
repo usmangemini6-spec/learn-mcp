@@ -12,5 +12,6 @@ export const auth = betterAuth(
     database: new DatabaseSync(":memory:"),
     baseURL: "http://localhost:5173",
     secret: "only-used-to-generate-the-schema-not-a-real-secret",
+    companiesOf: async () => [], // nobody signs in here
   }),
 );

@@ -4,7 +4,7 @@
 // on a setting made outside the transaction that uses it.
 import { env } from "cloudflare:workers";
 import { Client } from "pg";
-import { callerOf } from "./caller";
+import { tenantOf, type TenantContext } from "./tenant";
 
 async function withDb<T>(
   databaseUrl: string,
@@ -38,10 +38,10 @@ async function withDb<T>(
  * so a pooled connection never carries one company into the next call.
  */
 export async function forTenant<T>(
-  ctx: Parameters<typeof callerOf>[0],
+  ctx: TenantContext,
   fn: (db: Client, orgId: string) => Promise<T>,
 ): Promise<T> {
-  const { orgId } = callerOf(ctx);
+  const { orgId } = tenantOf(ctx);
   return withDb(env.HYPERDRIVE.connectionString, async (db) => {
     await db.query("BEGIN");
     try {

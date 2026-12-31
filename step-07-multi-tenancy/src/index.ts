@@ -12,8 +12,10 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { requireMcpAuth } from "@better-auth/mcp";
 import { auth } from "./auth";
-import { callerOf, resolveCaller } from "./caller";
-import { consentPage, loginPage } from "./pages";
+import { listMembers } from "./members";
+import { resolveTenant, tenantOf } from "./tenant";
+import { logToolCalls } from "./tool-log";
+import { chooseCompanyPage, consentPage, loginPage } from "./pages";
 import { registerSalesTools } from "./sales-tools";
 
 function toolError(text: string) {
@@ -29,6 +31,7 @@ function toolError(text: string) {
 function createServer(): McpServer {
   const server = new McpServer({ name: "learn-mcp-step-07", version: "0.1.0" });
 
+  logToolCalls(server); // before any tool is registered
   registerSalesTools(server);
 
   server.registerTool(
@@ -45,9 +48,9 @@ function createServer(): McpServer {
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    // The caller comes from the verified token and the member table, never from arguments.
+    // The tenant comes from the verified token and the member table, never from arguments.
     async (_args, ctx) => {
-      const { userId, orgId, role } = callerOf(ctx);
+      const { userId, orgId, role } = tenantOf(ctx);
       return {
         content: [{ type: "text" as const, text: `Signed in as user ${userId}, in company ${orgId}, with the role ${role}.` }],
         structuredContent: { userId, orgId, role },
@@ -68,21 +71,12 @@ function createServer(): McpServer {
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (_args, ctx) => {
-      const caller = callerOf(ctx);
       // The role was read from the member table on this very request, so a
       // demoted admin loses this tool on their next call.
-      if (caller.role !== "admin") {
+      if (tenantOf(ctx).role !== "admin") {
         return toolError("Forbidden (403): only a company admin can list the company's members. Ask an admin of your company if you need this list.");
       }
-      const { results } = await env.AUTH_DB
-        .prepare(
-          `SELECT u.name AS name, u.email AS email, m.role AS role, m.createdAt AS joinedAt
-           FROM member m JOIN user u ON u.id = m.userId
-           WHERE m.organizationId = ? ORDER BY m.createdAt LIMIT 200`,
-        )
-        .bind(caller.orgId) // the company from the verified token, never from input
-        .all<{ name: string; email: string; role: string; joinedAt: string | number }>();
-      const members = results.map((m) => ({ ...m, joinedAt: new Date(m.joinedAt).toISOString() }));
+      const members = await listMembers(ctx);
       const text = `${members.length} member(s):\n` + members.map((m) => `- ${m.name} <${m.email}> (${m.role})`).join("\n");
       return { content: [{ type: "text" as const, text }], structuredContent: { members } };
     },
@@ -108,23 +102,24 @@ const protectedMcp = requireMcpAuth(
   auth,
   async (request, claims) => {
     // Re-check membership on every request: a removed user is refused at once.
-    const caller = await resolveCaller(claims);
-    if (!caller) {
+    const tenant = await resolveTenant(claims);
+    const clientId = typeof claims.azp === "string" ? claims.azp : "";
+    if (!tenant || !clientId) {
       return Response.json(
         { jsonrpc: "2.0", id: null, error: { code: -32001, message: "You are no longer a member of the company you connected with. Reconnect to choose another." } },
         { status: 403 },
       );
     }
     const token = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
-    // authInfo travels to every handler as ctx.http.authInfo; callerOf() reads it.
+    // authInfo travels to every handler as ctx.http.authInfo; tenantOf() reads it.
     return mcpHandler.fetch(request, {
       authInfo: {
         token,
-        clientId: caller.clientId,
+        clientId,
         scopes: typeof claims.scope === "string" ? claims.scope.split(" ") : [],
         expiresAt: claims.exp,
         resource: new URL(resource),
-        extra: { caller },
+        extra: { tenant },
       },
     });
   },
@@ -144,6 +139,7 @@ export default {
     }
     if (url.pathname === "/login" && request.method === "GET") return loginPage();
     if (url.pathname === "/consent" && request.method === "GET") return consentPage();
+    if (url.pathname === "/choose-company" && request.method === "GET") return chooseCompanyPage();
 
     if (url.pathname === "/mcp") return protectedMcp(request);
     return new Response("learn-mcp step 07. The MCP endpoint is /mcp.", {

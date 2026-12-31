@@ -21,6 +21,8 @@ export interface AuthSettings {
   baseURL: string;
   /** Signs cookies, the OAuth query and encrypted values. Long, random and never committed. */
   secret: string;
+  /** The IDs of the companies a user belongs to right now (companiesOf in src/tenant.ts). */
+  companiesOf: (userId: string) => Promise<string[]>;
   /**
    * Google and GitHub sign-in. Each one is turned on only when both its
    * client ID and secret are set, so the server still works without them.
@@ -31,7 +33,7 @@ export interface AuthSettings {
   };
 }
 
-export function authOptions({ database, baseURL, secret, social = {} }: AuthSettings) {
+export function authOptions({ database, baseURL, secret, companiesOf, social = {} }: AuthSettings) {
   return {
     appName: "Stockroom sales (learn-mcp step 07)",
     baseURL,
@@ -133,11 +135,23 @@ export function authOptions({ database, baseURL, secret, social = {} }: AuthSett
         // Fix the company before consent. The consent, and every token from
         // it, is stored against this "reference": the session's company.
         postLogin: {
-          page: "/login",
-          shouldRedirect: () => false, // one company per user in step 4; a picker comes with invitations
-          consentReferenceId: ({ session }) => {
-            const orgId = (session as { activeOrganizationId?: string | null }).activeOrganizationId;
-            if (!orgId) throw new APIError("FORBIDDEN", { message: "Your account has no company yet." });
+          page: "/choose-company",
+          // Ask "which company?" on every connect by someone with more than
+          // one, or whose session still names a company they have left.
+          // Never ask again straight after the choice (isContinuation), or
+          // the browser would loop between here and the picker.
+          shouldRedirect: async ({ user, session, isContinuation }) => {
+            if (isContinuation) return false;
+            const mine = await companiesOf(user.id);
+            return mine.length > 1 || !mine.includes(activeCompany(session) ?? "");
+          },
+          // The last check before a company is written into tokens: the
+          // user must still be a member of it.
+          consentReferenceId: async ({ user, session }) => {
+            const orgId = activeCompany(session);
+            if (!orgId || !(await companiesOf(user.id)).includes(orgId)) {
+              throw new APIError("FORBIDDEN", { message: "Choose a company you belong to, then connect again." });
+            }
             return orgId;
           },
         },
@@ -174,6 +188,11 @@ export function authOptions({ database, baseURL, secret, social = {} }: AuthSett
       }),
     ],
   } satisfies BetterAuthOptions;
+}
+
+/** The company this browser session has selected, if any. */
+function activeCompany(session: Record<string, unknown>): string | undefined {
+  return (session as { activeOrganizationId?: string | null }).activeOrganizationId ?? undefined;
 }
 
 // The small part of Better Auth's database adapter the hook uses.

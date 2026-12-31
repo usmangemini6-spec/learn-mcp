@@ -176,3 +176,55 @@ export function consentPage(): Response {
     $("deny").addEventListener("click", () => answer(false));`,
   );
 }
+
+// Shown while connecting to someone who belongs to more than one company.
+// The token they are about to get speaks for the company they pick here.
+export function chooseCompanyPage(): Response {
+  return page(
+    "Choose a company",
+    `<h1>Which company?</h1>
+     <p>This connection will work with one company's data. To switch later, connect again.</p>
+     <div id="list"></div>
+     <button class="link" id="signout" type="button">Sign in as someone else</button>
+     <div class="error" id="error" role="alert"></div>`,
+    `
+    const $ = (id) => document.getElementById(id);
+    const say = (message) => { $("error").textContent = message; };
+    async function authPost(path, body) {
+      const res = await fetch("/api/auth" + path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error("Something went wrong (" + res.status + ").");
+    }
+    async function choose(organizationId) {
+      say("");
+      try {
+        // Better Auth refuses a company the user isn't a member of.
+        await authPost("/organization/set-active", { organizationId });
+        await post("/oauth2/continue", { postLogin: true });
+      } catch (err) { say(err.message); }
+    }
+    fetch("/api/auth/organization/list", { credentials: "same-origin" })
+      .then((r) => r.ok ? r.json() : Promise.reject(new Error("Sign in again, then reconnect.")))
+      .then((companies) => {
+        for (const company of companies) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "secondary";
+          button.style.width = "100%";
+          button.textContent = company.name; // textContent: a company name is data, never HTML
+          button.addEventListener("click", () => choose(company.id));
+          $("list").append(button);
+        }
+        if (!companies.length) say("You aren't a member of any company. Choose \\"Sign in as someone else\\", then sign in again.");
+      })
+      .catch((err) => say(err.message));
+    $("signout").addEventListener("click", async () => {
+      try { await authPost("/sign-out", {}); location.href = "/api/auth/oauth2/authorize" + location.search; }
+      catch (err) { say(err.message); }
+    });`,
+  );
+}

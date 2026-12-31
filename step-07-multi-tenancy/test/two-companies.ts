@@ -30,6 +30,7 @@ async function company(prefix: string): Promise<SignedIn> {
       WHERE org_id = $2`);
     // So the data matrix has a row of each company in every table.
     await db.query("INSERT INTO tenants (org_id, tier) VALUES ($1, 'shared')", [who.orgId]);
+    await db.query("INSERT INTO company_settings VALUES ($1, 'PKR', 7, 100, $2)", [who.orgId, who.userId]);
     // Emails can't hold a space.
     await db.query("UPDATE customers SET email = replace(email, ' ', '.') WHERE org_id = $1", [who.orgId]);
   });

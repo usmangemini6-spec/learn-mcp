@@ -228,3 +228,78 @@ export function chooseCompanyPage(): Response {
     });`,
   );
 }
+
+// Where someone who was invited accepts. Nothing is emailed, so they are told
+// this address by the admin. Better Auth only lists and accepts invitations
+// for a signed-in user whose VERIFIED email is the invited one.
+export function invitationsPage(): Response {
+  return page(
+    "Your invitations",
+    `<h1>Your invitations</h1>
+     <p id="who">Sign in with the account for the address you were invited at.</p>
+     <div id="signin" hidden>
+       <div class="row">
+         <button class="secondary" id="google" type="button">Continue with Google</button>
+         <button class="secondary" id="github" type="button">Continue with GitHub</button>
+       </div>
+     </div>
+     <div id="list"></div>
+     <button class="link" id="signout" type="button" hidden>Sign in as someone else</button>
+     <div class="error" id="error" role="alert"></div>`,
+    `
+    const $ = (id) => document.getElementById(id);
+    const say = (message) => { $("error").textContent = message; };
+    async function api(path, body) {
+      const res = await fetch("/api/auth" + path, {
+        method: body ? "POST" : "GET",
+        headers: body ? { "content-type": "application/json" } : {},
+        credentials: "same-origin",
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error((data && data.message) || "Something went wrong (" + res.status + ").");
+      return data;
+    }
+    async function show() {
+      say("");
+      $("list").textContent = "";
+      const session = await api("/get-session");
+      $("signin").hidden = Boolean(session);
+      $("signout").hidden = !session;
+      if (!session) return;
+      $("who").textContent = "Signed in as " + session.user.email + ".";
+      if (!session.user.emailVerified) return say("This account's email address isn't verified, so it can't accept invitations. Sign in with Google or GitHub.");
+      const invitations = await api("/organization/list-user-invitations");
+      const open = invitations.filter((i) => new Date(i.expiresAt) > new Date());
+      for (const invitation of open) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "secondary";
+        button.style.width = "100%";
+        // textContent: a company name is data, never HTML
+        button.textContent = "Join " + invitation.organizationName + " as " + invitation.role;
+        button.addEventListener("click", async () => {
+          try {
+            await api("/organization/accept-invitation", { invitationId: invitation.id });
+            await show();
+            $("who").textContent = "Joined. Connect (or reconnect) the connector and choose that company.";
+          } catch (err) { say(err.message); }
+        });
+        $("list").append(button);
+      }
+      if (!open.length) say("No open invitations for this address.");
+    }
+    for (const provider of ["google", "github"]) {
+      $(provider).addEventListener("click", async () => {
+        try {
+          const data = await api("/sign-in/social", { provider, callbackURL: "/invitations" });
+          location.href = data.url;
+        } catch (err) { say(err.message); }
+      });
+    }
+    $("signout").addEventListener("click", async () => {
+      try { await api("/sign-out", {}); location.reload(); } catch (err) { say(err.message); }
+    });
+    show().catch((err) => say(err.message));`,
+  );
+}

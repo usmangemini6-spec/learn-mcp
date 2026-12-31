@@ -12,10 +12,11 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { requireMcpAuth } from "@better-auth/mcp";
 import { auth } from "./auth";
+import { registerCompanyTools } from "./company-tools";
 import { listMembers } from "./members";
 import { resolveTenant, tenantOf, TenantRoutingError, type Tenant } from "./tenant";
 import { logToolCalls } from "./tool-log";
-import { chooseCompanyPage, consentPage, loginPage } from "./pages";
+import { chooseCompanyPage, consentPage, invitationsPage, loginPage } from "./pages";
 import { registerSalesTools } from "./sales-tools";
 
 function toolError(text: string) {
@@ -33,6 +34,7 @@ function createServer(): McpServer {
 
   logToolCalls(server); // before any tool is registered
   registerSalesTools(server);
+  registerCompanyTools(server);
 
   server.registerTool(
     "who_am_i",
@@ -151,6 +153,7 @@ export default {
     if (url.pathname === "/login" && request.method === "GET") return loginPage();
     if (url.pathname === "/consent" && request.method === "GET") return consentPage();
     if (url.pathname === "/choose-company" && request.method === "GET") return chooseCompanyPage();
+    if (url.pathname === "/invitations" && request.method === "GET") return invitationsPage();
 
     if (url.pathname === "/mcp") return protectedMcp(request);
     return new Response("learn-mcp step 07. The MCP endpoint is /mcp.", {

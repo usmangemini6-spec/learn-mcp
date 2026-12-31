@@ -88,6 +88,14 @@ The row is read on every request, so it applies to the company's next call.
 | Scripts (`migrate`, seed) | Owner role, one database | Migrate every tenant database in one run | 4 |
 | Later: Durable Objects, queues, Workflows, tasks, events | Not built | `tenantObjectName(ctx)` and `TenantEnvelope`, re-checked when handled | 3, then steps 11 to 15 |
 
+## Members, invitations and settings (prompt 5)
+
+- **No email is sent.** An admin tells the invitee to open `/invitations`. An invitation is accepted only by a signed-in user whose **verified** email is the invited one, so in practice they sign in with Google, GitHub or company SSO. **Someone who already made an email-and-password account here can't accept**, because we never verify those addresses.
+- **Removal is remembered** as an invitation with status `removed`, so company SSO doesn't add the person again. A new invitation lifts it.
+- **Two admins removing each other at the same moment** could leave a company with no admin, because the check and the delete are separate steps. Fixing it needs one conditional delete, outside Better Auth's adapter.
+- **Removing someone has no confirmation step yet.** Step 16 adds it.
+- **Settings are cached** for up to 5 minutes. Never use them to decide permissions.
+
 ## Limits and risks we accept for now
 
 - **Noisy neighbours:** shared companies share compute. Prompt 4 should add a per-transaction `statement_timeout`; per-company rate limits come with Durable Objects in step 11.

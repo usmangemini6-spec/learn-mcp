@@ -42,6 +42,10 @@ export function authOptions({ database, baseURL, secret, companiesOf, social = {
     basePath: "/api/auth",
     secret,
     database,
+    // Members are removed with the remove_member tool, which also remembers
+    // the removal (see src/members.ts). The plugin's own two ways out would
+    // skip that, so they are switched off.
+    disabledPaths: ["/organization/remove-member", "/organization/leave"],
     hooks: {
       // An SSO provider must belong to a company. The plugin itself checks
       // that whoever registers it is an admin of that company; we add that
@@ -109,6 +113,9 @@ export function authOptions({ database, baseURL, secret, companiesOf, social = {
         creatorRole: "admin",
         // Companies are created by our sign-up hook, not by users from a tool.
         allowUserToCreateOrganization: false,
+        // We send no email, so knowing an invitation's ID proves nothing.
+        // Only someone who has proved they own the address may accept.
+        requireEmailVerificationOnInvitation: true,
       }),
 
       // Signs access tokens as JWTs and publishes the public keys at
@@ -173,11 +180,9 @@ export function authOptions({ database, baseURL, secret, companiesOf, social = {
       // they act in and their role stay ours: the member table, checked on
       // every /mcp call.
       sso({
-        organizationProvisioning: {
-          // New SSO users join the provider's company as plain members. An
-          // admin promotes them; the identity provider can't.
-          defaultRole: "member",
-        },
+        // The plugin must not add members itself: it would add a removed
+        // person again at their next sign-in. joinSsoCompany below does it.
+        organizationProvisioning: { disabled: true },
         // A company rarely needs more than a couple of providers.
         providersLimit: 5,
         // Staff are routed to a provider by their email domain, so a company
@@ -203,8 +208,9 @@ type Adapter = {
 
 /**
  * For a sign-in through SSO provider `providerId`: if the provider belongs to
- * a company, make sure the user is a member of it (role "member" when new)
- * and return its ID. Returns null for a provider without a company.
+ * a company, make sure the user is a member of it (role "member" when new; an
+ * admin promotes them, the identity provider can't) and return its ID. Returns
+ * null for a provider without a company, or if an admin removed this user.
  *
  * Why here: Better Auth saves the session before the SSO plugin adds the
  * membership, so without this the first session would get a personal
@@ -224,6 +230,17 @@ async function joinSsoCompany(adapter: Adapter, providerId: string, userId: stri
     ],
   });
   if (!member) {
+    const user = await adapter.findOne<{ email: string }>({ model: "user", where: [{ field: "id", value: userId }] });
+    const removed = await adapter.findOne<{ id: string }>({
+      model: "invitation",
+      where: [
+        { field: "organizationId", value: provider.organizationId },
+        { field: "email", value: user?.email.toLowerCase() ?? "" },
+        { field: "status", value: "removed" },
+      ],
+    });
+    // Only a new invitation from an admin brings them back.
+    if (removed) return null;
     await adapter.create({
       model: "member",
       data: { organizationId: provider.organizationId, userId, role: "member", createdAt: new Date() },

@@ -21,14 +21,17 @@ beforeAll(async () => {
 }, 60_000);
 
 describe("tool definitions", () => {
-  it("offers the sales tools, only create_order writes, and none takes SQL or a company", async () => {
+  it("marks exactly the writing tools as writing, and none takes SQL or a company", async () => {
     const tools = (await rpc(seeded, "tools/list")).tools;
     expect(tools.map((t: any) => t.name).sort()).toEqual([
-      "answer_business_question", "compare_designs", "create_order", "describe_schema", "get_sales_summary", "list_company_members",
-      "list_orders", "who_am_i",
+      "answer_business_question", "compare_designs", "create_order", "describe_schema", "get_company_settings",
+      "get_sales_summary", "invite_member", "list_company_members", "list_my_companies", "list_orders",
+      "remove_member", "update_company_settings", "who_am_i",
     ]);
     for (const tool of tools) {
-      expect(tool.annotations).toMatchObject({ readOnlyHint: tool.name !== "create_order", destructiveHint: false });
+      const writes = ["create_order", "invite_member", "remove_member", "update_company_settings"];
+      const destroys = ["remove_member", "update_company_settings"];
+      expect(tool.annotations, tool.name).toMatchObject({ readOnlyHint: !writes.includes(tool.name), destructiveHint: destroys.includes(tool.name) });
       expect(Object.keys(tool.inputSchema.properties ?? {}).join()).not.toMatch(/sql|org|user/i);
     }
   });

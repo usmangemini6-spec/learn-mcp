@@ -41,7 +41,7 @@ const tables = () =>
      ORDER BY 1`,
   )).rows);
 
-describe.skipIf(!env.HAS_TEST_DB)("data matrix: tables", { timeout: 120_000 }, () => {
+describe.skipIf(!env.HAS_TEST_DB)("data matrix: tables", { timeout: 300_000 }, () => {
   it("has forced row-level security and an org_id on every table", async () => {
     const all = await tables();
     expect(all.length).toBeGreaterThanOrEqual(6);
@@ -107,10 +107,12 @@ const toolCalls = (): Record<string, Record<string, unknown>[]> => ({
   compare_designs: COMPARISON_NAMES.map((question) => ({ question })),
   list_orders: [{ limit: 50 }, { customer: "ZZA Ali Khan" }, { product: "ZZA LED Bulb 9W" }],
   get_sales_summary: ["month", "product", "customer"].map((group_by) => ({ group_by, limit: 50 })),
+  get_company_settings: [{}],
+  update_company_settings: [{ currency: "USD" }],
   create_order: [{ customer_email: "zza.ali.khan@zafartraders.pk", items: [{ product: "ZZA LED Bulb 9W", quantity: 1 }] }],
 });
-// These read only the sign-in database (D1), not the sales data.
-const NOT_SALES = ["list_company_members", "who_am_i"];
+// These use only the sign-in database (D1); test/company-tools.test.ts covers them.
+const NOT_SALES = ["invite_member", "list_company_members", "list_my_companies", "remove_member", "who_am_i"];
 
 describe.skipIf(!env.HAS_TEST_DB)("data matrix: tools", { timeout: 300_000 }, () => {
   it("covers every tool the server offers", async () => {

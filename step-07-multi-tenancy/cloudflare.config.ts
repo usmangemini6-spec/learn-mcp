@@ -31,6 +31,11 @@ export default defineConfig(({ mode }) => {
 				// Signs cookies and the OAuth state. Locally it comes from .dev.vars;
 				// deployed, from `cf workers secrets update BETTER_AUTH_SECRET`.
 				BETTER_AUTH_SECRET: bindings.secret(),
+				// Cache for company settings, keyed org:<orgId>:settings. The id that
+				// `npx cf kv namespaces create --title learn-mcp-step-07-settings` printed.
+				SETTINGS_KV: bindings.kv({
+					id: "8b9abf5b17254423a2712764288fe2d0",
+				}),
 				// Hyperdrive in front of the step-07 (production) Neon branch, as
 				// the stockroom_app role, with query caching off. The id is not a
 				// secret; the password lives in Hyperdrive, not here. Locally,

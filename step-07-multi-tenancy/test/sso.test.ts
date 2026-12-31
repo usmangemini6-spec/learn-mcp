@@ -146,5 +146,22 @@ describe("signing in with SSO while connecting from Claude or ChatGPT", () => {
     // No personal company was made for him.
     const count = await env.AUTH_DB.prepare("SELECT COUNT(*) AS n FROM member WHERE userId = ?").bind(claims.sub).first<{ n: number }>();
     expect(count?.n).toBe(1);
+
+    // 7. An admin removes Bob (the marker is what remove_member leaves). Signing
+    //    in with the company's SSO again must not bring him back.
+    await env.AUTH_DB.prepare("DELETE FROM member WHERE userId = ? AND organizationId = ?").bind(claims.sub, admin.orgId).run();
+    await env.AUTH_DB.prepare(
+      "INSERT INTO invitation (id, organizationId, email, role, status, expiresAt, createdAt, inviterId) SELECT 'inv-removed', ?, 'bob@acme.example', 'member', 'removed', createdAt, createdAt, userId FROM member WHERE organizationId = ?",
+    ).bind(admin.orgId, admin.orgId).run();
+    const retry = await call("/api/auth/sign-in/sso", {
+      method: "POST", headers: { "content-type": "application/json", origin: ORIGIN },
+      body: JSON.stringify({ email: "bob@acme.example", callbackURL: "/" }),
+    });
+    const retryCookie = cookieFrom(retry);
+    const retryState = new URL((await retry.json<{ url: string }>()).url).searchParams.get("state");
+    const retryBack = await call(`/api/auth/sso/callback/acme?code=idp-code&state=${retryState}`, { headers: { cookie: retryCookie }, redirect: "manual" });
+    expect(cookieFrom(retryBack)).toContain("session_token");
+    const after = await env.AUTH_DB.prepare("SELECT COUNT(*) AS n FROM member WHERE userId = ? AND organizationId = ?").bind(claims.sub, admin.orgId).first<{ n: number }>();
+    expect(after?.n).toBe(0);
   });
 });

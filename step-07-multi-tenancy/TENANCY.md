@@ -90,11 +90,28 @@ The row is read on every request, so it applies to the company's next call.
 
 ## Members, invitations and settings (prompt 5)
 
-- **No email is sent.** An admin tells the invitee to open `/invitations`. An invitation is accepted only by a signed-in user whose **verified** email is the invited one, so in practice they sign in with Google, GitHub or company SSO. **Someone who already made an email-and-password account here can't accept**, because we never verify those addresses.
+- **No email is sent.** An admin tells the invitee to open `/invitations`. An invitation is accepted only by a signed-in user whose **verified** email is the invited one, so in practice they sign in with Google or GitHub. Company SSO doesn't count: we don't take the provider's word that an address is verified. **Someone who already made an email-and-password account here can't accept**, because we never verify those addresses.
 - **Removal is remembered** as an invitation with status `removed`, so company SSO doesn't add the person again. A new invitation lifts it.
 - **Two admins removing each other at the same moment** could leave a company with no admin, because the check and the delete are separate steps. Fixing it needs one conditional delete, outside Better Auth's adapter.
 - **Removing someone has no confirmation step yet.** Step 16 adds it.
 - **Settings are cached** for up to 5 minutes. Never use them to decide permissions.
+
+## Company SSO (prompt 6)
+
+An admin links the company's OIDC provider to the company (`POST /api/auth/sso/register` with `organizationId`), then proves the email domain with a DNS TXT record. Staff at that domain who sign in through it join as **member**.
+
+| | Step 4 setup | Now |
+|---|---|---|
+| Who adds the membership | The plugin, and our hook for the first session | Only our hook, which skips removed people and other domains |
+| Company of the connection | The user's first company, or the SSO one | Always the SSO company |
+| Someone in two companies | Could connect to either | No picker. An SSO session can't switch to, or manage, the other company |
+
+**Two companies:** to use the other one, sign in another way (password, Google or GitHub) and connect again. Why: whoever runs Acme's identity provider can sign in as any Acme employee, so that sign-in must not open another company's data.
+
+**Still open:**
+- SSO is not **required**. Someone in Acme can still sign in with Google or a password and connect to Acme, so disabling them at the provider doesn't end their access here. Use `remove_member`.
+- An account first created by SSO has an unverified email, so it can't later link Google or GitHub, or accept an invitation from another company.
+- An account first created with a password can't sign in by SSO (Better Auth won't link to an unverified address).
 
 ## Limits and risks we accept for now
 

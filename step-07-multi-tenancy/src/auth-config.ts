@@ -7,7 +7,7 @@
 //   that creates the tables.
 // Keeping one function means the tables always match the plugins.
 import type { BetterAuthOptions } from "better-auth";
-import { APIError, createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { jwt, organization } from "better-auth/plugins";
 import { mcp } from "@better-auth/mcp";
 import { cimd } from "@better-auth/cimd";
@@ -33,6 +33,18 @@ export interface AuthSettings {
   };
 }
 
+// What a session started by one company's SSO may not do. These act on a
+// company picked by an ID in the request, or add a second company.
+const NOT_FOR_SSO_SESSIONS = [
+  "/organization/accept-invitation",
+  "/organization/cancel-invitation",
+  "/sso/register",
+  "/sso/update-provider",
+  "/sso/delete-provider",
+  "/sso/request-domain-verification",
+  "/sso/verify-domain",
+];
+
 export function authOptions({ database, baseURL, secret, companiesOf, social = {} }: AuthSettings) {
   return {
     appName: "Stockroom sales (learn-mcp step 07)",
@@ -53,6 +65,22 @@ export function authOptions({ database, baseURL, secret, companiesOf, social = {
       before: createAuthMiddleware(async (ctx) => {
         if (ctx.path === "/sso/register" && !(ctx.body as { organizationId?: string } | undefined)?.organizationId) {
           throw new APIError("BAD_REQUEST", { message: "Register an SSO provider for a company: organizationId is required." });
+        }
+        // A company's identity provider vouches for its staff, and whoever
+        // runs it could sign in as any of them. So such a session stays in
+        // that company, even if the person also belongs to others.
+        if (!ctx.path.startsWith("/organization/") && !ctx.path.startsWith("/sso/")) return;
+        const boundTo = ssoCompanyOf((await getSessionFromCtx(ctx))?.session);
+        if (!boundTo) return;
+        const input = { ...(ctx.query as object | undefined), ...(ctx.body as object | undefined) } as {
+          organizationId?: string | null;
+          organizationSlug?: string;
+        };
+        const elsewhere = input.organizationSlug !== undefined || (input.organizationId && input.organizationId !== boundTo);
+        if (elsewhere || NOT_FOR_SSO_SESSIONS.includes(ctx.path)) {
+          throw new APIError("FORBIDDEN", {
+            message: "You signed in with your company's SSO, which works only for that company. Sign in another way to do this.",
+          });
         }
       }),
     },
@@ -79,6 +107,11 @@ export function authOptions({ database, baseURL, secret, companiesOf, social = {
     // never verified, and anyone could sign up first with someone else's
     // address to wait for them. So those sign-ins are refused, not linked.
 
+    session: {
+      // Set by the hook below, never by the client (migrations/0003).
+      additionalFields: { ssoOrganizationId: { type: "string", required: false, input: false } },
+    },
+
     databaseHooks: {
       // Every session starts with a company selected, and a user must never
       // be without one. So right before a session is saved (at sign-up and at
@@ -93,14 +126,14 @@ export function authOptions({ database, baseURL, secret, companiesOf, social = {
         create: {
           before: async (session, ctx) => {
             if (!ctx) throw new Error("Missing context when starting a session.");
-            // Signed in through a company's SSO? Then this session is for
+            // Signed in through a company's SSO? Then this session is bound to
             // that company, as a member if they weren't one yet.
             const providerId = (ctx.params as { providerId?: string } | undefined)?.providerId;
-            const ssoOrgId = providerId && ctx.path.startsWith("/sso/")
+            const sso = providerId && ctx.path.startsWith("/sso/")
               ? await joinSsoCompany(ctx.context.adapter, providerId, session.userId)
               : null;
-            const orgId = ssoOrgId ?? (await ensureCompany(ctx.context.adapter, session.userId));
-            return { data: { ...session, activeOrganizationId: orgId } };
+            const orgId = sso?.isMember ? sso.orgId : await ensureCompany(ctx.context.adapter, session.userId);
+            return { data: { ...session, activeOrganizationId: orgId, ssoOrganizationId: sso?.orgId ?? null } };
           },
         },
       },
@@ -148,16 +181,17 @@ export function authOptions({ database, baseURL, secret, companiesOf, social = {
           // Never ask again straight after the choice (isContinuation), or
           // the browser would loop between here and the picker.
           shouldRedirect: async ({ user, session, isContinuation }) => {
-            if (isContinuation) return false;
+            // An SSO session has nothing to choose: it is for one company.
+            if (isContinuation || ssoCompanyOf(session)) return false;
             const mine = await companiesOf(user.id);
             return mine.length > 1 || !mine.includes(activeCompany(session) ?? "");
           },
           // The last check before a company is written into tokens: the
           // user must still be a member of it.
           consentReferenceId: async ({ user, session }) => {
-            const orgId = activeCompany(session);
+            const orgId = ssoCompanyOf(session) ?? activeCompany(session);
             if (!orgId || !(await companiesOf(user.id)).includes(orgId)) {
-              throw new APIError("FORBIDDEN", { message: "Choose a company you belong to, then connect again." });
+              throw new APIError("FORBIDDEN", { message: "You aren't a member of this company. Ask its admin for an invitation, or choose another company." });
             }
             return orgId;
           },
@@ -200,6 +234,17 @@ function activeCompany(session: Record<string, unknown>): string | undefined {
   return (session as { activeOrganizationId?: string | null }).activeOrganizationId ?? undefined;
 }
 
+/** The company whose SSO started this session, if one did. */
+function ssoCompanyOf(session: Record<string, unknown> | undefined): string | undefined {
+  return (session as { ssoOrganizationId?: string | null } | undefined)?.ssoOrganizationId ?? undefined;
+}
+
+/** True if `email` is at one of a provider's domains ("acme.example, acme.pk") or a subdomain. */
+function atDomain(email: string, domains: string): boolean {
+  const host = email.toLowerCase().split("@")[1] ?? "";
+  return domains.toLowerCase().split(",").map((d) => d.trim()).some((d) => d && (host === d || host.endsWith(`.${d}`)));
+}
+
 // The small part of Better Auth's database adapter the hook uses.
 type Adapter = {
   findOne<T>(q: { model: string; where: { field: string; value: string }[] }): Promise<T | null>;
@@ -209,44 +254,40 @@ type Adapter = {
 /**
  * For a sign-in through SSO provider `providerId`: if the provider belongs to
  * a company, make sure the user is a member of it (role "member" when new; an
- * admin promotes them, the identity provider can't) and return its ID. Returns
- * null for a provider without a company, or if an admin removed this user.
+ * admin promotes them, the identity provider can't). Returns that company and
+ * whether they are a member, or null for a provider without a company.
+ *
+ * Nobody is added if an admin removed them, or if their email isn't at a
+ * domain the company has proved it owns: a provider can claim any address.
  *
  * Why here: Better Auth saves the session before the SSO plugin adds the
  * membership, so without this the first session would get a personal
  * company instead of the one the user signed in through.
  */
-async function joinSsoCompany(adapter: Adapter, providerId: string, userId: string): Promise<string | null> {
-  const provider = await adapter.findOne<{ organizationId: string | null }>({
+async function joinSsoCompany(adapter: Adapter, providerId: string, userId: string) {
+  const provider = await adapter.findOne<{ organizationId: string | null; domain: string }>({
     model: "ssoProvider",
     where: [{ field: "providerId", value: providerId }],
   });
   if (!provider?.organizationId) return null;
+  const orgId = provider.organizationId;
   const member = await adapter.findOne<{ id: string }>({
     model: "member",
-    where: [
-      { field: "userId", value: userId },
-      { field: "organizationId", value: provider.organizationId },
-    ],
+    where: [{ field: "userId", value: userId }, { field: "organizationId", value: orgId }],
   });
-  if (!member) {
-    const user = await adapter.findOne<{ email: string }>({ model: "user", where: [{ field: "id", value: userId }] });
-    const removed = await adapter.findOne<{ id: string }>({
-      model: "invitation",
-      where: [
-        { field: "organizationId", value: provider.organizationId },
-        { field: "email", value: user?.email.toLowerCase() ?? "" },
-        { field: "status", value: "removed" },
-      ],
-    });
-    // Only a new invitation from an admin brings them back.
-    if (removed) return null;
-    await adapter.create({
-      model: "member",
-      data: { organizationId: provider.organizationId, userId, role: "member", createdAt: new Date() },
-    });
-  }
-  return provider.organizationId;
+  if (member) return { orgId, isMember: true };
+
+  const user = await adapter.findOne<{ email: string }>({ model: "user", where: [{ field: "id", value: userId }] });
+  const email = user?.email.toLowerCase() ?? "";
+  if (!atDomain(email, provider.domain)) return { orgId, isMember: false };
+  const removed = await adapter.findOne<{ id: string }>({
+    model: "invitation",
+    where: [{ field: "organizationId", value: orgId }, { field: "email", value: email }, { field: "status", value: "removed" }],
+  });
+  // Only a new invitation from an admin brings them back.
+  if (removed) return { orgId, isMember: false };
+  await adapter.create({ model: "member", data: { organizationId: orgId, userId, role: "member", createdAt: new Date() } });
+  return { orgId, isMember: true };
 }
 
 /** Returns the user's first company, creating "<name>'s company" with them as admin if they have none. */

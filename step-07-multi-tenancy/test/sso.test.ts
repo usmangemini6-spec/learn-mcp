@@ -62,6 +62,19 @@ async function fakeIdp(user: { sub: string; email: string; name: string }) {
   });
 }
 
+/** Signs in through the (fake) provider and returns the session cookie. */
+async function ssoSignIn(email: string) {
+  const start = await call("/api/auth/sign-in/sso", {
+    method: "POST", headers: { "content-type": "application/json", origin: ORIGIN },
+    body: JSON.stringify({ email, callbackURL: "/" }),
+  });
+  expect(start.status).toBe(200);
+  const state = new URL((await start.json<{ url: string }>()).url).searchParams.get("state");
+  const back = await call(`/api/auth/sso/callback/acme?code=idp-code&state=${state}`, { headers: { cookie: cookieFrom(start) }, redirect: "manual" });
+  expect(cookieFrom(back)).toContain("session_token");
+  return cookieFrom(back);
+}
+
 describe("registering a company's identity provider", () => {
   it("needs a company and an admin of it", async () => {
     const admin = await signUp("admin1@stockroom.example", "Admin One");
@@ -147,21 +160,43 @@ describe("signing in with SSO while connecting from Claude or ChatGPT", () => {
     const count = await env.AUTH_DB.prepare("SELECT COUNT(*) AS n FROM member WHERE userId = ?").bind(claims.sub).first<{ n: number }>();
     expect(count?.n).toBe(1);
 
-    // 7. An admin removes Bob (the marker is what remove_member leaves). Signing
-    //    in with the company's SSO again must not bring him back.
+    // 7. Bob also belongs to a second company. Signing in with Acme's SSO
+    //    still gives him Acme, with no picker, and can't reach the other one.
+    const other = await signUp("owner@other.example", "Other");
+    await env.AUTH_DB.prepare("INSERT INTO member (id, organizationId, userId, role, createdAt) SELECT 'm-two', ?, ?, 'admin', createdAt FROM member WHERE organizationId = ?")
+      .bind(other.orgId, claims.sub, other.orgId).run();
+    const second = await ssoSignIn("bob@acme.example");
+    const authorizeAs = async (cookie: string) =>
+      new URL((await call(`/api/auth/oauth2/authorize?${q}&prompt=consent`, { headers: { cookie }, redirect: "manual" })).headers.get("location")!, ORIGIN);
+    expect((await authorizeAs(second)).pathname).toBe("/consent");
+    const post = (path: string, cookie: string, body: unknown) =>
+      call(`/api/auth${path}`, { method: "POST", headers: { "content-type": "application/json", cookie, origin: ORIGIN }, body: JSON.stringify(body) });
+    expect((await post("/organization/set-active", second, { organizationId: other.orgId })).status).toBe(403);
+    expect((await post("/organization/invite-member", second, { organizationId: other.orgId, email: "x@other.example", role: "member" })).status).toBe(403);
+    expect((await post("/organization/set-active", second, { organizationId: admin.orgId })).status).toBe(200);
+
+    // 8. An admin removes Bob (the marker is what remove_member leaves). Signing
+    //    in with the company's SSO again must not bring him back, or give the
+    //    connector any other company instead.
     await env.AUTH_DB.prepare("DELETE FROM member WHERE userId = ? AND organizationId = ?").bind(claims.sub, admin.orgId).run();
     await env.AUTH_DB.prepare(
       "INSERT INTO invitation (id, organizationId, email, role, status, expiresAt, createdAt, inviterId) SELECT 'inv-removed', ?, 'bob@acme.example', 'member', 'removed', createdAt, createdAt, userId FROM member WHERE organizationId = ?",
     ).bind(admin.orgId, admin.orgId).run();
-    const retry = await call("/api/auth/sign-in/sso", {
-      method: "POST", headers: { "content-type": "application/json", origin: ORIGIN },
-      body: JSON.stringify({ email: "bob@acme.example", callbackURL: "/" }),
-    });
-    const retryCookie = cookieFrom(retry);
-    const retryState = new URL((await retry.json<{ url: string }>()).url).searchParams.get("state");
-    const retryBack = await call(`/api/auth/sso/callback/acme?code=idp-code&state=${retryState}`, { headers: { cookie: retryCookie }, redirect: "manual" });
-    expect(cookieFrom(retryBack)).toContain("session_token");
+    const retry = await ssoSignIn("bob@acme.example");
+    const retryConsent = await authorizeAs(retry);
+    const refused = await post("/oauth2/consent", retry, { accept: true, oauth_query: retryConsent.search.slice(1) });
+    expect(refused.status).toBe(403);
     const after = await env.AUTH_DB.prepare("SELECT COUNT(*) AS n FROM member WHERE userId = ? AND organizationId = ?").bind(claims.sub, admin.orgId).first<{ n: number }>();
     expect(after?.n).toBe(0);
+
+    // 9. Acme's provider claims an address at a domain Acme doesn't own. That
+    //    account is never made a member of Acme.
+    vi.restoreAllMocks();
+    await fakeIdp({ sub: "eve-1", email: "eve@elsewhere.example", name: "Eve" });
+    await ssoSignIn("someone@acme.example");
+    const eve = await env.AUTH_DB.prepare(
+      "SELECT COUNT(*) AS n FROM member m JOIN user u ON u.id = m.userId WHERE u.email = 'eve@elsewhere.example' AND m.organizationId = ?",
+    ).bind(admin.orgId).first<{ n: number }>();
+    expect(eve?.n).toBe(0);
   });
 });
